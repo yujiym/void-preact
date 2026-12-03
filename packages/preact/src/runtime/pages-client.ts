@@ -64,6 +64,7 @@ export type PreactPagesConfig = Readonly<{
   prefetchDefaultCacheFor: CacheForResult;
   prefetchDefaultStrategy?: LinkPrefetchValue;
   cacheVisitedPageData?: boolean;
+  scrollRestoration?: boolean;
   /** Show this fallback for client visits whose destination remains pending at the next paint. */
   navigationFallback?: ComponentType<{ initialPageData: PageObject }>;
 }>;
@@ -120,6 +121,8 @@ const viewTransitionWaiters = new Map<number, () => void>();
 const pendingVisitSettlers = new Map<number, VisitSettler>();
 const committedResources = new Set<number>();
 const EMPTY_PARAMS: Record<string, string> = {};
+/** Root router has no page yet; a page-level facade supplies the rendered page's query. */
+const EMPTY_QUERY: Record<string, unknown> = {};
 
 let terminalResource: PreactPageResource | null = null;
 let activePendingNavigationId: number | null = null;
@@ -314,6 +317,9 @@ function createRouter(engine: PageNavigationEngine<PreactComponent>): VoidRouter
     get params() {
       return {};
     },
+    get _pageQuery() {
+      return EMPTY_QUERY;
+    },
     visit(url, options = {}) {
       if (!scheduleVisit) {
         return Promise.reject(new Error('router.visit() called before router initialized'));
@@ -357,9 +363,16 @@ function RouteResource({
     return SettledSuspense.whenSettled(() => onCommit(resource, result));
   }, [onCommit, resource, result]);
 
+<<<<<<< void-preact
   const pageData = result.pageData;
   const pageDataUrl = pageData.url ?? '';
   const routeParams = pageData.params ?? EMPTY_PARAMS;
+=======
+  const pageData = result?.pageData;
+  const pageDataUrl = pageData?.url ?? '';
+  const routeParams = pageData?.params ?? EMPTY_PARAMS;
+  const routeQuery = pageData?.query ?? EMPTY_QUERY;
+>>>>>>> new upstream
   const routeRouter = useMemo(() => {
     if (!outerRouter) {
       throw new Error('pages: Missing router context for the page outlet.');
@@ -384,8 +397,9 @@ function RouteResource({
         return pageUrl + resource.hash;
       },
       () => routeParams,
+      () => routeQuery,
     );
-  }, [outerRouter, pageDataUrl, resource.fetchUrl, resource.hash, routeParams]);
+  }, [outerRouter, pageDataUrl, resource.fetchUrl, resource.hash, routeParams, routeQuery]);
 
   const PageComponent = result.component;
   const boundaries = pageBoundarySlots(
@@ -819,6 +833,7 @@ export async function startPreactPages(config: PreactPagesConfig): Promise<Preac
     prefetchDefaultCacheFor: config.prefetchDefaultCacheFor,
     prefetchDefaultStrategy: config.prefetchDefaultStrategy,
     cacheVisitedPageData: config.cacheVisitedPageData,
+    scrollRestoration: config.scrollRestoration,
     boundaryManifest: config.boundaryManifest,
     dev: config.dev,
   }).catch((error: unknown) => {

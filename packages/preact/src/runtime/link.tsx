@@ -1,25 +1,64 @@
 import type { AnchorHTMLAttributes, ButtonHTMLAttributes, CSSProperties, HTMLAttributes, VNode } from 'preact';
 import { useCallback, useContext, useEffect, useMemo, useRef } from 'preact/hooks';
+<<<<<<< void-preact
+=======
+import type { JSX, ReactNode } from 'preact/hooks';
+import type {
+  MouseEvent,
+  MouseEventHandler,
+  HTMLAttributes,
+  FocusEventHandler,
+  TouchEventHandler,
+  TouchEvent,
+  FocusEvent,
+  AnchorHTMLAttributes,
+  ButtonHTMLAttributes,
+} from 'preact/hooks';
+>>>>>>> new upstream
 import {
   handleLinkClick,
-  linkActiveAttributes,
-  linkPendingAttributes,
+  getLinkStatus,
+  linkStatusAttributes,
+  getResolvedLinkStatus,
   linkPrefetchStrategies,
   observeLinkVisible,
   prefetchLink,
   resolveLink,
 } from 'void/pages-client';
-import type { BaseLinkProps } from 'void/pages-client';
+import type { BaseLinkProps, LinkStatus, LinkStatusOptions } from 'void/pages-client';
 import { NavigationContext, RouterContext } from './context.ts';
 
-export type LinkProps = BaseLinkProps &
-  Omit<AnchorHTMLAttributes<HTMLAnchorElement>, keyof BaseLinkProps> &
-  Omit<ButtonHTMLAttributes<HTMLButtonElement>, keyof BaseLinkProps>;
+type CommonProps = BaseLinkProps & {
+  children?: ReactNode | ((status: LinkStatus) => ReactNode);
+};
+
+export type LinkProps = CommonProps &
+  Omit<AnchorHTMLAttributes<HTMLAnchorElement>, keyof CommonProps> &
+  Omit<ButtonHTMLAttributes<HTMLButtonElement>, keyof CommonProps>;
 
 type LinkEventHandlers = Pick<
   HTMLAttributes<HTMLElement>,
   'onClick' | 'onFocus' | 'onMouseDown' | 'onMouseEnter' | 'onMouseLeave' | 'onTouchStart'
 >;
+
+export function useLinkStatus(
+  href: BaseLinkProps['href'],
+  { method, data, activeMatch }: LinkStatusOptions = {},
+): LinkStatus {
+  const router = useContext(RouterContext);
+  const navigation = useContext(NavigationContext);
+  return useStableLinkStatus(
+    useMemo(
+      () => getLinkStatus(router, navigation, href, { method, data, activeMatch }),
+      [activeMatch, data, href, method, navigation, router],
+    ),
+  );
+}
+
+/** Keeps one object per status value so memoized children and effects skip unchanged updates. */
+function useStableLinkStatus({ current, active, pending }: LinkStatus): LinkStatus {
+  return useMemo(() => ({ current, active, pending }), [active, current, pending]);
+}
 
 export function Link({
   href,
@@ -61,15 +100,13 @@ export function Link({
     () => linkPrefetchStrategies({ prefetch, reloadDocument }, { isGet }, defaultStrategy),
     [defaultStrategy, isGet, prefetch, reloadDocument],
   );
-  // The router context changes with the route URL, so this follows navigations.
-  const activeAttributes = useMemo(
-    () => linkActiveAttributes(router, link, activeMatch),
-    [activeMatch, link, router],
+  const status = useStableLinkStatus(
+    useMemo(
+      () => getResolvedLinkStatus(router, navigation, link, activeMatch),
+      [activeMatch, link, navigation, router],
+    ),
   );
-  const pendingAttributes = useMemo(
-    () => linkPendingAttributes(router, navigation, link),
-    [link, navigation, router],
-  );
+  const attributes = linkStatusAttributes(status);
   const hoverDelay = router?._hoverDelay ?? 75;
 
   const doPrefetch = useCallback(
@@ -234,18 +271,24 @@ export function Link({
     [style],
   );
 
+  const content = typeof children === 'function' ? children(status) : children;
   if (link.isGet) {
     return (
       <a
         ref={setElementRef}
         href={link.href}
         style={resolvedStyle}
+<<<<<<< void-preact
         {...activeAttributes}
         {...pendingAttributes}
         {...(rest as Record<string, unknown>)}
+=======
+        {...attributes}
+        {...rest}
+>>>>>>> new upstream
         {...eventHandlers}
       >
-        {children}
+        {content}
       </a>
     );
   }
@@ -255,11 +298,11 @@ export function Link({
       ref={setElementRef}
       type="button"
       style={resolvedStyle}
-      {...pendingAttributes}
+      {...attributes}
       {...rest}
       {...eventHandlers}
     >
-      {children}
+      {content}
     </button>
   );
 }

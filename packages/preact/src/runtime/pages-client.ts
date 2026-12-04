@@ -36,6 +36,7 @@ import { setActionRouter } from './action.ts';
 import {
   ErrorsContext,
   NavigationContext,
+  RouterNavigationContext,
   ParamsContext,
   RouterContext,
   SharedContext,
@@ -64,6 +65,7 @@ export type PreactPagesConfig = Readonly<{
   prefetchDefaultCacheFor: CacheForResult;
   prefetchDefaultStrategy?: LinkPrefetchValue;
   cacheVisitedPageData?: boolean;
+  scrollRestoration?: boolean;
   /** Show this fallback for client visits whose destination remains pending at the next paint. */
   navigationFallback?: ComponentType<{ initialPageData: PageObject }>;
 }>;
@@ -120,6 +122,8 @@ const viewTransitionWaiters = new Map<number, () => void>();
 const pendingVisitSettlers = new Map<number, VisitSettler>();
 const committedResources = new Set<number>();
 const EMPTY_PARAMS: Record<string, string> = {};
+/** Root router has no page yet; a page-level facade supplies the rendered page's query. */
+const EMPTY_QUERY: Record<string, unknown> = {};
 
 let terminalResource: PreactPageResource | null = null;
 let activePendingNavigationId: number | null = null;
@@ -314,6 +318,9 @@ function createRouter(engine: PageNavigationEngine<PreactComponent>): VoidRouter
     get params() {
       return {};
     },
+    get _pageQuery() {
+      return EMPTY_QUERY;
+    },
     visit(url, options = {}) {
       if (!scheduleVisit) {
         return Promise.reject(new Error('router.visit() called before router initialized'));
@@ -336,7 +343,8 @@ function createRouter(engine: PageNavigationEngine<PreactComponent>): VoidRouter
   return router;
 }
 
-function RouteResource({
+// Memoized so a navigation state update re-renders only the components that read it.
+const RouteResource = React.memo(function RouteResource({
   resource,
   onCommit,
   config,
@@ -357,9 +365,16 @@ function RouteResource({
     return SettledSuspense.whenSettled(() => onCommit(resource, result));
   }, [onCommit, resource, result]);
 
+<<<<<<< void-preact
   const pageData = result.pageData;
   const pageDataUrl = pageData.url ?? '';
   const routeParams = pageData.params ?? EMPTY_PARAMS;
+=======
+  const pageData = result?.pageData;
+  const pageDataUrl = pageData?.url ?? '';
+  const routeParams = pageData?.params ?? EMPTY_PARAMS;
+  const routeQuery = pageData?.query ?? EMPTY_QUERY;
+>>>>>>> new upstream
   const routeRouter = useMemo(() => {
     if (!outerRouter) {
       throw new Error('pages: Missing router context for the page outlet.');
@@ -384,8 +399,9 @@ function RouteResource({
         return pageUrl + resource.hash;
       },
       () => routeParams,
+      () => routeQuery,
     );
-  }, [outerRouter, pageDataUrl, resource.fetchUrl, resource.hash, routeParams]);
+  }, [outerRouter, pageDataUrl, resource.fetchUrl, resource.hash, routeParams, routeQuery]);
 
   const PageComponent = result.component;
   const boundaries = pageBoundarySlots(
@@ -436,7 +452,7 @@ function RouteResource({
       ),
     ),
   );
-}
+});
 
 function startViewTransition(
   resource: PreactPageResource,
@@ -740,6 +756,23 @@ function App({
     });
   }, [engine, router]);
 
+<<<<<<< void-preact
+=======
+  const navigationValue = useMemo<NavigationState>(() => {
+    if (state.navigation.state !== 'idle' || !isTransitionPending) {
+      return state.navigation;
+    }
+    // Action transitions can delay the reducer's begin and finish updates. Keep
+    // the latest destination available synchronously throughout those renders.
+    return {
+      ...lastNavigation,
+      state: 'loading',
+    };
+  }, [isTransitionPending, lastNavigation, state.navigation]);
+
+  const onRouteFailure = useCallback((url: string) => engine.flush(url), [engine]);
+
+>>>>>>> new upstream
   const routerValue = useMemo(
     () =>
       createRouterFacade(router, () =>
@@ -753,6 +786,7 @@ function App({
     { value: routerValue },
     h(
       NavigationContext.Provider,
+<<<<<<< void-preact
       { value: state.navigation },
       h<SettledSuspense['props']>(
         SettledSuspense,
@@ -770,6 +804,27 @@ function App({
           config,
           onFailure: (url: string) => engine.flush(url),
         }),
+=======
+      { value: navigationValue },
+      React.createElement(
+        RouterNavigationContext.Provider,
+        { value: navigationValue },
+        React.createElement(
+          Suspense,
+          {
+            fallback:
+              NavigationFallback && state.pendingId !== null
+                ? React.createElement(NavigationFallback, { initialPageData })
+                : null,
+          },
+          React.createElement(RouteResource, {
+            resource: state.resource,
+            onCommit: finishNavigation,
+            config,
+            onFailure: onRouteFailure,
+          }),
+        ),
+>>>>>>> new upstream
       ),
     ),
   );
@@ -819,6 +874,7 @@ export async function startPreactPages(config: PreactPagesConfig): Promise<Preac
     prefetchDefaultCacheFor: config.prefetchDefaultCacheFor,
     prefetchDefaultStrategy: config.prefetchDefaultStrategy,
     cacheVisitedPageData: config.cacheVisitedPageData,
+    scrollRestoration: config.scrollRestoration,
     boundaryManifest: config.boundaryManifest,
     dev: config.dev,
   }).catch((error: unknown) => {

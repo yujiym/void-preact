@@ -106,8 +106,15 @@ export async function renderPreactPage({
 
   element = h(
     RouterContext.Provider,
+<<<<<<< void-preact
     { value: createSsrRouter(pageObj.url || '/', pageObj.params ?? {}, requestUrl) },
     h(
+=======
+    {
+      value: createSsrRouter(pageObj.url || '/', pageObj.params ?? {}, requestUrl, pageObj.query),
+    },
+    React.createElement(
+>>>>>>> new upstream
       NavigationContext.Provider,
       { value: idleNavigationState() },
       h(

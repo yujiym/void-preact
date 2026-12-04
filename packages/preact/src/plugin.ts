@@ -4,11 +4,13 @@ import { resolvePagesDir } from 'void/pages';
 import { islandsPlugin } from './plugin-islands.ts';
 import { pagesPlugin } from './plugin-pages.ts';
 import type { PrefetchConfig } from './plugin-pages.ts';
+import { streamingServerRendererPlugin } from './plugin-ssr-renderer.ts';
 
 export type VoidPreactOptions = Readonly<{
   preact?: Parameters<typeof preact>[0];
   viewTransitions?: boolean;
   prefetch?: PrefetchConfig;
+  scrollRestoration?: boolean;
   deployRecovery?: boolean;
 }>;
 
@@ -34,6 +36,10 @@ export function voidPreact(options?: VoidPreactOptions): Array<PluginOption | Pl
     // Spread so adapter options the pages plugin owns reach it without per-option glue.
     pagesPlugin(pagesDir, { ...options, root }),
     ...islandsPlugin(pagesDir, { root }),
+<<<<<<< void-preact
     reactAdapterMarker(),
+=======
+    streamingServerRendererPlugin(),
+>>>>>>> new upstream
   ];
 }

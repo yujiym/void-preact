@@ -41,6 +41,7 @@ import { setActionRouter } from './action.ts';
 import {
   ErrorsContext,
   NavigationContext,
+  RouterNavigationContext,
   ParamsContext,
   RouterContext,
   SharedContext,
@@ -68,6 +69,7 @@ export type ReactPagesConfig = Readonly<{
   prefetchDefaultCacheFor: CacheForResult;
   prefetchDefaultStrategy?: LinkPrefetchValue;
   cacheVisitedPageData?: boolean;
+  scrollRestoration?: boolean;
   /** Show this fallback for client visits whose destination remains pending at the next paint. */
   navigationFallback?: ComponentType<{ initialPageData: PageObject }>;
 }>;
@@ -118,6 +120,8 @@ const viewTransitionWaiters = new Map<number, () => void>();
 const pendingVisitSettlers = new Map<number, VisitSettler>();
 const committedResources = new Set<number>();
 const EMPTY_PARAMS: Record<string, string> = {};
+/** Root router has no page yet; a page-level facade supplies the rendered page's query. */
+const EMPTY_QUERY: Record<string, unknown> = {};
 
 let terminalResource: ReactPageResource | null = null;
 let activePendingNavigationId: number | null = null;
@@ -312,6 +316,9 @@ function createRouter(engine: PageNavigationEngine<ReactComponent>): VoidRouter 
     get params() {
       return {};
     },
+    get _pageQuery() {
+      return EMPTY_QUERY;
+    },
     visit(url, options = {}) {
       if (!scheduleVisit) {
         return Promise.reject(new Error('router.visit() called before router initialized'));
@@ -334,7 +341,8 @@ function createRouter(engine: PageNavigationEngine<ReactComponent>): VoidRouter 
   return router;
 }
 
-function RouteResource({
+// Memoized so a navigation state update re-renders only the components that read it.
+const RouteResource = React.memo(function RouteResource({
   resource,
   onCommit,
   config,
@@ -356,6 +364,7 @@ function RouteResource({
   const pageData = result?.pageData;
   const pageDataUrl = pageData?.url ?? '';
   const routeParams = pageData?.params ?? EMPTY_PARAMS;
+  const routeQuery = pageData?.query ?? EMPTY_QUERY;
   const routeRouter = useMemo(() => {
     if (!outerRouter) {
       throw new Error('pages: Missing router context for the page outlet.');
@@ -380,8 +389,9 @@ function RouteResource({
         return pageUrl + resource.hash;
       },
       () => routeParams,
+      () => routeQuery,
     );
-  }, [outerRouter, pageDataUrl, resource.fetchUrl, resource.hash, routeParams]);
+  }, [outerRouter, pageDataUrl, resource.fetchUrl, resource.hash, routeParams, routeQuery]);
 
   // Hooks above run on every render, so a resource with no result keeps the hook count.
   if (!result || !pageData) {
@@ -437,7 +447,7 @@ function RouteResource({
       ),
     ),
   );
-}
+});
 
 function startViewTransition(
   resource: ReactPageResource,
@@ -781,6 +791,8 @@ function App({
     };
   }, [isTransitionPending, lastNavigation, state.navigation]);
 
+  const onRouteFailure = useCallback((url: string) => engine.flush(url), [engine]);
+
   const routerValue = useMemo(
     () =>
       createRouterFacade(router, () =>
@@ -796,19 +808,23 @@ function App({
       NavigationContext.Provider,
       { value: navigationValue },
       React.createElement(
-        Suspense,
-        {
-          fallback:
-            NavigationFallback && state.pendingId !== null
-              ? React.createElement(NavigationFallback, { initialPageData })
-              : null,
-        },
-        React.createElement(RouteResource, {
-          resource: state.resource,
-          onCommit: finishNavigation,
-          config,
-          onFailure: (url: string) => engine.flush(url),
-        }),
+        RouterNavigationContext.Provider,
+        { value: navigationValue },
+        React.createElement(
+          Suspense,
+          {
+            fallback:
+              NavigationFallback && state.pendingId !== null
+                ? React.createElement(NavigationFallback, { initialPageData })
+                : null,
+          },
+          React.createElement(RouteResource, {
+            resource: state.resource,
+            onCommit: finishNavigation,
+            config,
+            onFailure: onRouteFailure,
+          }),
+        ),
       ),
     ),
   );
@@ -856,6 +872,7 @@ export async function startReactPages(config: ReactPagesConfig): Promise<ReactPa
     prefetchDefaultCacheFor: config.prefetchDefaultCacheFor,
     prefetchDefaultStrategy: config.prefetchDefaultStrategy,
     cacheVisitedPageData: config.cacheVisitedPageData,
+    scrollRestoration: config.scrollRestoration,
     boundaryManifest: config.boundaryManifest,
     dev: config.dev,
   }).catch((error: unknown) => {

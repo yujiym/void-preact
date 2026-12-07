@@ -87,6 +87,8 @@ jobs:
               echo '**Stale port config.** Update or remove the listed entries in `tools/port/config.ts`, run `pnpm port generate`, then mark this PR ready for review.'
               echo
             fi
+            echo 'A clean merge does not prove the code is correct under Preact: review each merged ported file against its upstream counterpart. If an observable difference from React changes, update `docs/API.md` and the README limitations.'
+            echo
             echo 'Comparison reports, diagnostics and the tested tarball are retained for 90 days in the dispatched CI run (behavior-comparison-<commit>). Release reports are attached permanently to the GitHub release.'
             echo
             echo '```'

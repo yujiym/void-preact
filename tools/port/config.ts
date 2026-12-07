@@ -342,6 +342,11 @@ const config: PortConfig = {
   // { file: generated path, title: exact test title, reason }
   divergences: [
     {
+      file: 'packages/preact/test/integration/streaming-ssr-build.test.ts',
+      title: 'bundles only the streaming React renderer into a production Worker',
+      reason: 'Tests plugin-ssr-renderer.ts, which is unported. preact-render-to-string has no separate legacy renderer to drop.',
+    },
+    {
       file: 'packages/preact/test/integration/preact-pages-client.test.ts',
       title: 'still reports real hydration errors on a page with deferred props',
       reason: "Asserts React's hydration mismatch error. Preact hydrate patches mismatched text without reporting it.",

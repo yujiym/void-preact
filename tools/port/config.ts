@@ -1,23 +1,36 @@
+/**
+ * Every recorded difference from upstream `packages/react`. `pnpm check:port` (CI) rejects any drift
+ * between this file, `upstream/` and the generated files; `pnpm port generate` rewrites them.
+ */
 export interface PortConfig {
   repo: string;
+  /** Paths copied verbatim into `upstream/` at the pinned tag. `upstream/` is never edited by hand. */
   snapshot: string[];
+  /** Renames applied in order to every generated file. */
   rewrites: [string | RegExp, string][];
+  /** Upstream path prefix -> generated path prefix. Generated output is never edited by hand; `check` compares it byte for byte. */
   generate: [string, string][];
+  /** Hand-owned paths inside generated roots. Neither generation nor stale-file cleanup writes there; git-ignored files are also kept. */
   preserved: string[];
+  /** Applied to `mechanical` source before comparing it with upstream. */
   sourceRewrites: [string | RegExp, string][];
+  /** Source files that must equal upstream after `sourceRewrites`. `check` fails on drift. */
   mechanical: string[];
+  /** Hand-written source files. `sync` three-way merges upstream changes; a conflict makes the sync PR a draft. */
   ported: string[];
+  /** React-only upstream source with no Preact counterpart. `check` fails if upstream removes the file. */
   unported: { file: string; reason: string }[];
+  /** Generated paths this repo replaces from `tools/port/overlay` or removes. `check` fails if one exists. */
   dropped: string[];
+  /** Edits to a generated file that keep an upstream assertion meaningful under Preact. Generation fails if `from` is gone upstream. */
   testRewrites: { file: string; from: string; to: string; reason: string }[];
+  /** Upstream tests this adapter skips. Generation fails if the exact `title` is gone upstream. */
   divergences: { file: string; title: string; reason: string }[];
 }
 
-// Everything that says how this repo differs from packages/react lives here.
 const config: PortConfig = {
   repo: 'https://github.com/voidzero-dev/void.git',
 
-  // Copied verbatim into upstream/ at the pinned tag.
   snapshot: [
     'LICENSE',
     '.node-version',
@@ -36,7 +49,6 @@ const config: PortConfig = {
     'test/private-pages-build.ts',
   ],
 
-  // Applied in order to every generated file.
   rewrites: [
     ['@void/react', 'void-preact'],
     ['voidReact', 'voidPreact'],
@@ -47,20 +59,14 @@ const config: PortConfig = {
     ['packages/react', 'packages/preact'],
   ],
 
-  // upstream path prefix -> generated path prefix. Generated output is never edited by hand.
   generate: [
     ['test/', 'test/'],
     ['packages/react/test/', 'packages/preact/test/'],
     ['playground/react-pages/', 'playground/preact-pages/'],
   ],
 
-  // Hand-owned paths inside generated roots. Ignored files are also preserved.
   preserved: ['test/preact/', 'test/comparison/', 'test/fixtures/', 'packages/preact/test/preact/'],
 
-  // Upstream source files, by how this repo tracks them.
-  // mechanical: must equal the upstream file after `sourceRewrites`. CI enforces it.
-  // ported: hand-written. A change upstream is flagged for review on sync.
-  // unported: React-only, with no Preact counterpart. Recorded so a new upstream file is still a decision.
   sourceRewrites: [
     [/from 'react'/g, "from 'preact/hooks'"],
     // preact/hooks has no useSyncExternalStore. Compat's honors getServerSnapshot while hydrating.
@@ -101,11 +107,8 @@ const config: PortConfig = {
     },
   ],
 
-  // Paths under generate targets that this repo replaces from tools/port/overlay or drops.
   dropped: [],
 
-  // Edits that keep an upstream assertion meaningful under Preact.
-  // { file: generated path, from, to, reason }
   testRewrites: [
     {
       file: "packages/preact/test/unit/use-form.test.ts",
@@ -337,9 +340,6 @@ const config: PortConfig = {
     },
   ],
 
-  // Upstream tests this adapter skips, each with its reason. A title that disappears upstream
-  // fails generation, so this list cannot go stale.
-  // { file: generated path, title: exact test title, reason }
   divergences: [
     {
       file: 'packages/preact/test/integration/streaming-ssr-build.test.ts',

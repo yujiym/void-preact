@@ -53,6 +53,7 @@ jobs:
   publish:
     needs: verify
     runs-on: ubuntu-latest
+    # The `npm` environment is limited to main and is registered as this workflow's npm trusted publisher (OIDC, no token).
     environment: npm
     permissions:
       contents: write
@@ -99,6 +100,8 @@ jobs:
         env:
           TARBALL: ${{ steps.package.outputs.tarball }}
         run: npm publish "$TARBALL" --access public
+      # If npm publish succeeded but this step failed, create the tag and release at this run's commit and attach
+      # this run's artifacts by hand; never republish. A faulty published version is deprecated and fixed by a new patch.
       - name: Tag and retain release evidence
         env:
           GH_TOKEN: ${{ github.token }}

@@ -131,16 +131,16 @@ function check() {
   }
   for (const file of config.mechanical) {
     if (readFileSync(join(ROOT, 'packages/preact/src', file), 'utf8') !== mechanicalSource(file)) {
-      problems.push(`mechanical source differs from upstream: ${file}`);
+      problems.push(`mechanical source differs from upstream (restore it, or move it to "ported" in tools/port/config.ts): ${file}`);
     }
   }
   const tracked = new Set([...config.mechanical, ...config.ported, ...config.unported.map(({ file }) => file)]);
   for (const abs of walk(join(UPSTREAM, SOURCE))) {
     const rel = relative(join(UPSTREAM, SOURCE), abs);
-    if (!tracked.has(rel)) problems.push(`upstream source is not classified in config: ${rel}`);
+    if (!tracked.has(rel)) problems.push(`upstream source is not classified (add it to "mechanical", "ported" or "unported" in tools/port/config.ts): ${rel}`);
   }
   for (const file of tracked) {
-    if (!existsSync(join(UPSTREAM, SOURCE, file))) problems.push(`config names a file upstream removed: ${file}`);
+    if (!existsSync(join(UPSTREAM, SOURCE, file))) problems.push(`config names a file upstream removed (remove it from tools/port/config.ts): ${file}`);
   }
   problems.forEach((problem) => console.error(problem));
   if (problems.length > 0) process.exit(1);

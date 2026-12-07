@@ -9,6 +9,7 @@ export type VoidPreactOptions = Readonly<{
   preact?: Parameters<typeof preact>[0];
   viewTransitions?: boolean;
   prefetch?: PrefetchConfig;
+  scrollRestoration?: boolean;
   deployRecovery?: boolean;
 }>;
 

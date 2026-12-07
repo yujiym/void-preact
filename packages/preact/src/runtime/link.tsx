@@ -1,25 +1,72 @@
-import type { AnchorHTMLAttributes, ButtonHTMLAttributes, CSSProperties, HTMLAttributes, VNode } from 'preact';
+import type {
+  AnchorHTMLAttributes,
+  ButtonHTMLAttributes,
+  ComponentChildren,
+  CSSProperties,
+  HTMLAttributes,
+  VNode,
+} from 'preact';
 import { useCallback, useContext, useEffect, useMemo, useRef } from 'preact/hooks';
 import {
   handleLinkClick,
-  linkActiveAttributes,
-  linkPendingAttributes,
+  linkStatusAttributes,
+  matchResolvedLink,
   linkPrefetchStrategies,
   observeLinkVisible,
   prefetchLink,
   resolveLink,
 } from 'void/pages-client';
-import type { BaseLinkProps } from 'void/pages-client';
-import { NavigationContext, RouterContext } from './context.ts';
+import type {
+  BaseLinkProps,
+  LinkStatus,
+  LinkStatusMatch,
+  LinkStatusOptions,
+} from 'void/pages-client';
+import { RouterContext } from './context.ts';
+import { useNavigation } from './use-navigation.ts';
 
-export type LinkProps = BaseLinkProps &
-  Omit<AnchorHTMLAttributes<HTMLAnchorElement>, keyof BaseLinkProps> &
-  Omit<ButtonHTMLAttributes<HTMLButtonElement>, keyof BaseLinkProps>;
+type CommonProps = BaseLinkProps & {
+  children?: ComponentChildren | ((status: LinkStatus) => ComponentChildren);
+};
+
+export type LinkProps = CommonProps &
+  Omit<AnchorHTMLAttributes<HTMLAnchorElement>, keyof CommonProps> &
+  Omit<ButtonHTMLAttributes<HTMLButtonElement>, keyof CommonProps>;
 
 type LinkEventHandlers = Pick<
   HTMLAttributes<HTMLElement>,
   'onClick' | 'onFocus' | 'onMouseDown' | 'onMouseEnter' | 'onMouseLeave' | 'onTouchStart'
 >;
+
+export function useLinkStatus(
+  href: BaseLinkProps['href'],
+  { method, data, activeMatch }: LinkStatusOptions = {},
+): LinkStatus {
+  const router = useContext(RouterContext);
+  const status = useMemo(
+    () => matchResolvedLink(router, resolveLink({ href, method, data }), activeMatch),
+    [activeMatch, data, href, method, router],
+  );
+  return useMatchedLinkStatus(status);
+}
+
+/** Keeps one object per status value so memoized children and effects skip unchanged updates. */
+function useMatchedLinkStatus(match: LinkStatusMatch): LinkStatus {
+  const { current, active } = match;
+  const pending = match.pending(useNavigation());
+  return useMemo(() => ({ current, active, pending }), [active, current, pending]);
+}
+
+function LinkContent({
+  match,
+  render,
+}: {
+  match: LinkStatusMatch;
+  render: (status: LinkStatus) => VNode;
+}): VNode {
+  const status = useMatchedLinkStatus(match);
+  return useMemo(() => render(status), [render, status]);
+}
 
 export function Link({
   href,
@@ -45,7 +92,6 @@ export function Link({
   ...rest
 }: LinkProps): VNode {
   const router = useContext(RouterContext);
-  const navigation = useContext(NavigationContext);
   const elementRef = useRef<HTMLElement | null>(null);
   const setElementRef = useCallback((element: HTMLElement | null) => {
     elementRef.current = element;
@@ -61,14 +107,9 @@ export function Link({
     () => linkPrefetchStrategies({ prefetch, reloadDocument }, { isGet }, defaultStrategy),
     [defaultStrategy, isGet, prefetch, reloadDocument],
   );
-  // The router context changes with the route URL, so this follows navigations.
-  const activeAttributes = useMemo(
-    () => linkActiveAttributes(router, link, activeMatch),
+  const statusMatch = useMemo(
+    () => matchResolvedLink(router, link, activeMatch),
     [activeMatch, link, router],
-  );
-  const pendingAttributes = useMemo(
-    () => linkPendingAttributes(router, navigation, link),
-    [link, navigation, router],
   );
   const hoverDelay = router?._hoverDelay ?? 75;
 
@@ -234,32 +275,40 @@ export function Link({
     [style],
   );
 
-  if (link.isGet) {
-    return (
-      <a
-        ref={setElementRef}
-        href={link.href}
-        style={resolvedStyle}
-        {...activeAttributes}
-        {...pendingAttributes}
-        {...(rest as Record<string, unknown>)}
-        {...eventHandlers}
-      >
-        {children}
-      </a>
-    );
-  }
-
   return (
-    <button
-      ref={setElementRef}
-      type="button"
-      style={resolvedStyle}
-      {...pendingAttributes}
-      {...rest}
-      {...eventHandlers}
-    >
-      {children}
-    </button>
+    <LinkContent
+      match={statusMatch}
+      render={(status) => {
+        const attributes = linkStatusAttributes(status);
+        const content = typeof children === 'function' ? children(status) : children;
+        if (link.isGet) {
+          return (
+            <a
+              ref={setElementRef}
+              href={link.href}
+              style={resolvedStyle}
+              {...attributes}
+              {...(rest as Record<string, unknown>)}
+              {...eventHandlers}
+            >
+              {content}
+            </a>
+          );
+        }
+
+        return (
+          <button
+            ref={setElementRef}
+            type="button"
+            style={resolvedStyle}
+            {...attributes}
+            {...rest}
+            {...eventHandlers}
+          >
+            {content}
+          </button>
+        );
+      }}
+    />
   );
 }

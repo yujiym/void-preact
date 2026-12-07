@@ -38,6 +38,7 @@ The tree has the shape of the upstream one, so upstream test files keep their re
 | `rewrites` | Renames applied to every generated file | `check` compares generated files byte for byte |
 | `mechanical` | Source files equal to upstream after `sourceRewrites` | `check` fails on any drift |
 | `ported` | Hand-written source files | `sync` three-way merges upstream's change; conflicts make the PR a draft |
+| `unported` | React-only source files with no Preact counterpart, with a reason | `check` fails if upstream removes the file |
 | `testRewrites` | An edit that keeps an upstream assertion meaningful, with a reason | Generation fails if the text is gone upstream |
 | `divergences` | An upstream test this adapter skips, with a reason | Generation fails if the title is gone upstream |
 | `dropped` | Generated paths this repo removes | Listed for review |
@@ -45,7 +46,7 @@ The tree has the shape of the upstream one, so upstream test files keep their re
 
 Generation removes stale nonignored files within its owned output directories, and `check` rejects them before regeneration. Git-ignored caches and build artifacts are excluded from cleanup.
 
-Upstream source that is in neither `mechanical` nor `ported` fails `check`, so a new upstream file cannot be missed.
+Upstream source that is in none of `mechanical`, `ported` or `unported` fails `check`, so a new upstream file cannot be missed.
 
 ## How tests stay close to upstream
 

@@ -7,6 +7,7 @@ export interface PortConfig {
   sourceRewrites: [string | RegExp, string][];
   mechanical: string[];
   ported: string[];
+  unported: { file: string; reason: string }[];
   dropped: string[];
   testRewrites: { file: string; from: string; to: string; reason: string }[];
   divergences: { file: string; title: string; reason: string }[];
@@ -59,8 +60,14 @@ const config: PortConfig = {
   // Upstream source files, by how this repo tracks them.
   // mechanical: must equal the upstream file after `sourceRewrites`. CI enforces it.
   // ported: hand-written. A change upstream is flagged for review on sync.
+  // unported: React-only, with no Preact counterpart. Recorded so a new upstream file is still a decision.
   sourceRewrites: [
     [/from 'react'/g, "from 'preact/hooks'"],
+    // preact/hooks has no useSyncExternalStore. Compat's honors getServerSnapshot while hydrating.
+    [
+      "import { useContext, useSyncExternalStore } from 'preact/hooks';",
+      "import { useContext, useSyncExternalStore } from 'preact/compat';",
+    ],
   ],
   mechanical: [
     'runtime/action.ts',
@@ -68,6 +75,7 @@ const config: PortConfig = {
     'runtime/page-streams.ts',
     'runtime/use-island-form.ts',
     'runtime/use-navigation.ts',
+    'runtime/use-page-query.ts',
     'runtime/use-params.ts',
     'runtime/use-router.ts',
     'runtime/use-shared.ts',
@@ -85,6 +93,12 @@ const config: PortConfig = {
     'runtime/pages-client.ts',
     'runtime/pages-server.ts',
     'runtime/use-form.ts',
+  ],
+  unported: [
+    {
+      file: 'plugin-ssr-renderer.ts',
+      reason: "Swaps react-dom/server for its streaming edge build in Worker builds. Pages render with preact-render-to-string, which has no legacy renderer to drop.",
+    },
   ],
 
   // Paths under generate targets that this repo replaces from tools/port/overlay or drops.
@@ -285,12 +299,53 @@ const config: PortConfig = {
       to: 'definePagesPluginTests(pagesPlugin, TMP);',
       reason: 'Prefresh needs no React Refresh preamble in the dev renderer.',
     },
+    {
+      file: 'packages/preact/test/unit/link.test.ts',
+      from: 'createElement(Item),',
+      to: 'createElement(Item, null),',
+      reason: 'Preact types require an explicit props argument for createElement.',
+    },
+    {
+      file: 'packages/preact/test/unit/link-status.test.ts',
+      from: 'createElement(Item)',
+      to: 'createElement(Item, null)',
+      reason: 'Preact types require an explicit props argument for createElement.',
+    },
+    {
+      file: 'packages/preact/test/unit/link-status.test.ts',
+      from: 'createElement(PendingProbe)',
+      to: 'createElement(PendingProbe, null)',
+      reason: 'Preact types require an explicit props argument for createElement.',
+    },
+    {
+      file: 'packages/preact/test/unit/link-status.test.ts',
+      from: '        { onRecoverableError: (error) => recoverableErrors.push(error) },\n',
+      to: '',
+      reason: "Preact's hydrateRoot takes no options and reports no recoverable errors. The pending attribute and console assertions still apply.",
+    },
+    {
+      file: 'packages/preact/test/unit/pages-server.test.ts',
+      from: 'function Page(): ReturnType<typeof createElement> {',
+      to: 'function Page(): VNode {',
+      reason: "ReturnType of Preact's overloaded createElement is an element-specific VNode that a page component cannot return.",
+    },
+    {
+      file: 'packages/preact/test/unit/pages-server.test.ts',
+      from: "import { createElement, Suspense, use } from 'react';",
+      to: "import type { VNode } from 'preact';\nimport { createElement, Suspense, use } from 'react';",
+      reason: 'Imports the VNode type the rewritten page component returns.',
+    },
   ],
 
   // Upstream tests this adapter skips, each with its reason. A title that disappears upstream
   // fails generation, so this list cannot go stale.
   // { file: generated path, title: exact test title, reason }
   divergences: [
+    {
+      file: 'packages/preact/test/integration/streaming-ssr-build.test.ts',
+      title: 'bundles only the streaming React renderer into a production Worker',
+      reason: 'Tests plugin-ssr-renderer.ts, which is unported. preact-render-to-string has no separate legacy renderer to drop.',
+    },
     {
       file: 'packages/preact/test/integration/preact-pages-client.test.ts',
       title: 'still reports real hydration errors on a page with deferred props',

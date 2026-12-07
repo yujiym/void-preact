@@ -106,7 +106,9 @@ export async function renderPreactPage({
 
   element = h(
     RouterContext.Provider,
-    { value: createSsrRouter(pageObj.url || '/', pageObj.params ?? {}, requestUrl) },
+    {
+      value: createSsrRouter(pageObj.url || '/', pageObj.params ?? {}, requestUrl, pageObj.query),
+    },
     h(
       NavigationContext.Provider,
       { value: idleNavigationState() },

@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from 'preact/hooks';
+import { memo } from 'preact/compat';
 import {
   createRouterFacade,
   createPageNavigationEngine,
@@ -36,6 +37,7 @@ import { setActionRouter } from './action.ts';
 import {
   ErrorsContext,
   NavigationContext,
+  RouterNavigationContext,
   ParamsContext,
   RouterContext,
   SharedContext,
@@ -64,6 +66,7 @@ export type PreactPagesConfig = Readonly<{
   prefetchDefaultCacheFor: CacheForResult;
   prefetchDefaultStrategy?: LinkPrefetchValue;
   cacheVisitedPageData?: boolean;
+  scrollRestoration?: boolean;
   /** Show this fallback for client visits whose destination remains pending at the next paint. */
   navigationFallback?: ComponentType<{ initialPageData: PageObject }>;
 }>;
@@ -120,6 +123,8 @@ const viewTransitionWaiters = new Map<number, () => void>();
 const pendingVisitSettlers = new Map<number, VisitSettler>();
 const committedResources = new Set<number>();
 const EMPTY_PARAMS: Record<string, string> = {};
+/** Root router has no page yet; a page-level facade supplies the rendered page's query. */
+const EMPTY_QUERY: Record<string, unknown> = {};
 
 let terminalResource: PreactPageResource | null = null;
 let activePendingNavigationId: number | null = null;
@@ -314,6 +319,9 @@ function createRouter(engine: PageNavigationEngine<PreactComponent>): VoidRouter
     get params() {
       return {};
     },
+    get _pageQuery() {
+      return EMPTY_QUERY;
+    },
     visit(url, options = {}) {
       if (!scheduleVisit) {
         return Promise.reject(new Error('router.visit() called before router initialized'));
@@ -336,7 +344,8 @@ function createRouter(engine: PageNavigationEngine<PreactComponent>): VoidRouter
   return router;
 }
 
-function RouteResource({
+// Memoized so a navigation state update re-renders only the components that read it.
+const RouteResource = memo(function RouteResource({
   resource,
   onCommit,
   config,
@@ -360,6 +369,7 @@ function RouteResource({
   const pageData = result.pageData;
   const pageDataUrl = pageData.url ?? '';
   const routeParams = pageData.params ?? EMPTY_PARAMS;
+  const routeQuery = pageData.query ?? EMPTY_QUERY;
   const routeRouter = useMemo(() => {
     if (!outerRouter) {
       throw new Error('pages: Missing router context for the page outlet.');
@@ -384,8 +394,9 @@ function RouteResource({
         return pageUrl + resource.hash;
       },
       () => routeParams,
+      () => routeQuery,
     );
-  }, [outerRouter, pageDataUrl, resource.fetchUrl, resource.hash, routeParams]);
+  }, [outerRouter, pageDataUrl, resource.fetchUrl, resource.hash, routeParams, routeQuery]);
 
   const PageComponent = result.component;
   const boundaries = pageBoundarySlots(
@@ -436,7 +447,7 @@ function RouteResource({
       ),
     ),
   );
-}
+});
 
 function startViewTransition(
   resource: PreactPageResource,
@@ -740,6 +751,8 @@ function App({
     });
   }, [engine, router]);
 
+  const onRouteFailure = useCallback((url: string) => engine.flush(url), [engine]);
+
   const routerValue = useMemo(
     () =>
       createRouterFacade(router, () =>
@@ -754,22 +767,26 @@ function App({
     h(
       NavigationContext.Provider,
       { value: state.navigation },
-      h<SettledSuspense['props']>(
-        SettledSuspense,
-        {
-          key: boundaryIdentity.current.generation,
-          ref: boundary,
-          fallback:
-            NavigationFallback && state.pendingId !== null
-              ? h(NavigationFallback, { initialPageData })
-              : null,
-        },
-        h(RouteResource, {
-          resource: state.resource,
-          onCommit: finishNavigation,
-          config,
-          onFailure: (url: string) => engine.flush(url),
-        }),
+      h(
+        RouterNavigationContext.Provider,
+        { value: state.navigation },
+        h<SettledSuspense['props']>(
+          SettledSuspense,
+          {
+            key: boundaryIdentity.current.generation,
+            ref: boundary,
+            fallback:
+              NavigationFallback && state.pendingId !== null
+                ? h(NavigationFallback, { initialPageData })
+                : null,
+          },
+          h(RouteResource, {
+            resource: state.resource,
+            onCommit: finishNavigation,
+            config,
+            onFailure: onRouteFailure,
+          }),
+        ),
       ),
     ),
   );
@@ -819,6 +836,7 @@ export async function startPreactPages(config: PreactPagesConfig): Promise<Preac
     prefetchDefaultCacheFor: config.prefetchDefaultCacheFor,
     prefetchDefaultStrategy: config.prefetchDefaultStrategy,
     cacheVisitedPageData: config.cacheVisitedPageData,
+    scrollRestoration: config.scrollRestoration,
     boundaryManifest: config.boundaryManifest,
     dev: config.dev,
   }).catch((error: unknown) => {

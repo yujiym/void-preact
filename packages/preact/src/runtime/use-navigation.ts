@@ -1,4 +1,4 @@
-import { useContext, useSyncExternalStore } from 'preact/hooks';
+import { useContext, useSyncExternalStore } from 'preact/compat';
 import { idleNavigationState } from 'void/pages-client';
 import type { NavigationState } from 'void/pages-client';
 import { NavigationContext, RouterNavigationContext } from './context.ts';

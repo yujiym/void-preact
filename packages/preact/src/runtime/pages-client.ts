@@ -9,6 +9,7 @@ import {
   useRef,
   useState,
 } from 'preact/hooks';
+import { memo } from 'preact/compat';
 import {
   createRouterFacade,
   createPageNavigationEngine,
@@ -344,7 +345,7 @@ function createRouter(engine: PageNavigationEngine<PreactComponent>): VoidRouter
 }
 
 // Memoized so a navigation state update re-renders only the components that read it.
-const RouteResource = React.memo(function RouteResource({
+const RouteResource = memo(function RouteResource({
   resource,
   onCommit,
   config,
@@ -365,16 +366,10 @@ const RouteResource = React.memo(function RouteResource({
     return SettledSuspense.whenSettled(() => onCommit(resource, result));
   }, [onCommit, resource, result]);
 
-<<<<<<< void-preact
   const pageData = result.pageData;
   const pageDataUrl = pageData.url ?? '';
   const routeParams = pageData.params ?? EMPTY_PARAMS;
-=======
-  const pageData = result?.pageData;
-  const pageDataUrl = pageData?.url ?? '';
-  const routeParams = pageData?.params ?? EMPTY_PARAMS;
-  const routeQuery = pageData?.query ?? EMPTY_QUERY;
->>>>>>> new upstream
+  const routeQuery = pageData.query ?? EMPTY_QUERY;
   const routeRouter = useMemo(() => {
     if (!outerRouter) {
       throw new Error('pages: Missing router context for the page outlet.');
@@ -756,23 +751,8 @@ function App({
     });
   }, [engine, router]);
 
-<<<<<<< void-preact
-=======
-  const navigationValue = useMemo<NavigationState>(() => {
-    if (state.navigation.state !== 'idle' || !isTransitionPending) {
-      return state.navigation;
-    }
-    // Action transitions can delay the reducer's begin and finish updates. Keep
-    // the latest destination available synchronously throughout those renders.
-    return {
-      ...lastNavigation,
-      state: 'loading',
-    };
-  }, [isTransitionPending, lastNavigation, state.navigation]);
-
   const onRouteFailure = useCallback((url: string) => engine.flush(url), [engine]);
 
->>>>>>> new upstream
   const routerValue = useMemo(
     () =>
       createRouterFacade(router, () =>
@@ -786,45 +766,27 @@ function App({
     { value: routerValue },
     h(
       NavigationContext.Provider,
-<<<<<<< void-preact
       { value: state.navigation },
-      h<SettledSuspense['props']>(
-        SettledSuspense,
-        {
-          key: boundaryIdentity.current.generation,
-          ref: boundary,
-          fallback:
-            NavigationFallback && state.pendingId !== null
-              ? h(NavigationFallback, { initialPageData })
-              : null,
-        },
-        h(RouteResource, {
-          resource: state.resource,
-          onCommit: finishNavigation,
-          config,
-          onFailure: (url: string) => engine.flush(url),
-        }),
-=======
-      { value: navigationValue },
-      React.createElement(
+      h(
         RouterNavigationContext.Provider,
-        { value: navigationValue },
-        React.createElement(
-          Suspense,
+        { value: state.navigation },
+        h<SettledSuspense['props']>(
+          SettledSuspense,
           {
+            key: boundaryIdentity.current.generation,
+            ref: boundary,
             fallback:
               NavigationFallback && state.pendingId !== null
-                ? React.createElement(NavigationFallback, { initialPageData })
+                ? h(NavigationFallback, { initialPageData })
                 : null,
           },
-          React.createElement(RouteResource, {
+          h(RouteResource, {
             resource: state.resource,
             onCommit: finishNavigation,
             config,
             onFailure: onRouteFailure,
           }),
         ),
->>>>>>> new upstream
       ),
     ),
   );

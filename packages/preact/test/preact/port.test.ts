@@ -30,7 +30,7 @@ it('checks and removes stale generated files while preserving hand tests and ign
         ['playground/react-pages/', 'playground/preact-pages/'],
       ],
       preserved: config.preserved,
-      rewrites: [], dropped: [], testRewrites: [], divergences: [], mechanical: [], ported: [],
+      rewrites: [], dropped: [], testRewrites: [], divergences: [], mechanical: [], ported: [], unported: [],
     })};\n`);
     copyFileSync(join(ROOT, 'tools/port/run.ts'), join(dir, 'tools/port/run.ts'));
     write('tools/ci/compatibility-row.ts');

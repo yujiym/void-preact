@@ -1,20 +1,12 @@
-import type { AnchorHTMLAttributes, ButtonHTMLAttributes, CSSProperties, HTMLAttributes, VNode } from 'preact';
-import { useCallback, useContext, useEffect, useMemo, useRef } from 'preact/hooks';
-<<<<<<< void-preact
-=======
-import type { JSX, ReactNode } from 'preact/hooks';
 import type {
-  MouseEvent,
-  MouseEventHandler,
-  HTMLAttributes,
-  FocusEventHandler,
-  TouchEventHandler,
-  TouchEvent,
-  FocusEvent,
   AnchorHTMLAttributes,
   ButtonHTMLAttributes,
-} from 'preact/hooks';
->>>>>>> new upstream
+  ComponentChildren,
+  CSSProperties,
+  HTMLAttributes,
+  VNode,
+} from 'preact';
+import { useCallback, useContext, useEffect, useMemo, useRef } from 'preact/hooks';
 import {
   handleLinkClick,
   linkStatusAttributes,
@@ -34,7 +26,7 @@ import { RouterContext } from './context.ts';
 import { useNavigation } from './use-navigation.ts';
 
 type CommonProps = BaseLinkProps & {
-  children?: ReactNode | ((status: LinkStatus) => ReactNode);
+  children?: ComponentChildren | ((status: LinkStatus) => ComponentChildren);
 };
 
 export type LinkProps = CommonProps &
@@ -70,8 +62,8 @@ function LinkContent({
   render,
 }: {
   match: LinkStatusMatch;
-  render: (status: LinkStatus) => JSX.Element;
-}): JSX.Element {
+  render: (status: LinkStatus) => VNode;
+}): VNode {
   const status = useMatchedLinkStatus(match);
   return useMemo(() => render(status), [render, status]);
 }
@@ -283,25 +275,6 @@ export function Link({
     [style],
   );
 
-<<<<<<< void-preact
-  if (link.isGet) {
-    return (
-      <a
-        ref={setElementRef}
-        href={link.href}
-        style={resolvedStyle}
-        {...activeAttributes}
-        {...pendingAttributes}
-        {...(rest as Record<string, unknown>)}
-        {...eventHandlers}
-      >
-        {children}
-      </a>
-    );
-  }
-
-=======
->>>>>>> new upstream
   return (
     <LinkContent
       match={statusMatch}
@@ -315,7 +288,7 @@ export function Link({
               href={link.href}
               style={resolvedStyle}
               {...attributes}
-              {...rest}
+              {...(rest as Record<string, unknown>)}
               {...eventHandlers}
             >
               {content}

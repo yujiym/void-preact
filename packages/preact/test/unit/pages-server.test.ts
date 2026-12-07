@@ -1,3 +1,4 @@
+import type { VNode } from 'preact';
 import { createElement, Suspense, use } from 'react';
 import { expect, it } from 'vite-plus/test';
 import { DEFERRED_SHELL_DIGEST } from '../../src/runtime/deferred-shell.ts';
@@ -61,7 +62,7 @@ it('finishes deferred fallbacks without waiting for the separate deferred transp
 });
 
 it('renders the validated page query on the server', async () => {
-  function Page(): ReturnType<typeof createElement> {
+  function Page(): VNode {
     const query = usePageQuery<{ page: number; status: string }>();
     return createElement('p', null, `${query.status}:${query.page}`);
   }

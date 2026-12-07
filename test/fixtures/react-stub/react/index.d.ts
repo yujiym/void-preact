@@ -4,6 +4,7 @@ export {
   StrictMode,
   Suspense,
   createElement,
+  Fragment,
   startTransition,
   use,
   useLayoutEffect,

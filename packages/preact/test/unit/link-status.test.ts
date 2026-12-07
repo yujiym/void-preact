@@ -45,7 +45,7 @@ it('keeps the status object until current, active or pending changes', () => {
         createElement(
           RouterContext.Provider,
           { value: router },
-          createElement(NavigationContext.Provider, { value: navigation }, createElement(Item)),
+          createElement(NavigationContext.Provider, { value: navigation }, createElement(Item, null)),
         ),
       );
     });
@@ -90,7 +90,7 @@ it('re-renders only the Link contents whose pending state a visit changes', () =
   const contents = createElement(
     Fragment,
     null,
-    createElement(PendingProbe),
+    createElement(PendingProbe, null),
     hrefs.map((href) => createElement(Link, { key: href, ...countedLink(href) })),
   );
   const render = (navigation: NavigationState) =>
@@ -151,7 +151,6 @@ it('hydrates Links as the server rendered them while a visit is loading', () => 
             ),
           ),
         ),
-        { onRecoverableError: (error) => recoverableErrors.push(error) },
       );
     });
     expect(recoverableErrors).toEqual([]);

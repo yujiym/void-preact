@@ -134,7 +134,7 @@ function check() {
       problems.push(`mechanical source differs from upstream: ${file}`);
     }
   }
-  const tracked = new Set([...config.mechanical, ...config.ported]);
+  const tracked = new Set([...config.mechanical, ...config.ported, ...config.unported.map(({ file }) => file)]);
   for (const abs of walk(join(UPSTREAM, SOURCE))) {
     const rel = relative(join(UPSTREAM, SOURCE), abs);
     if (!tracked.has(rel)) problems.push(`upstream source is not classified in config: ${rel}`);

@@ -70,7 +70,7 @@ describe('Link', () => {
               location: new URL('/users?page=2', router.url),
             },
           },
-          createElement(Item),
+          createElement(Item, null),
         ),
       ),
     );

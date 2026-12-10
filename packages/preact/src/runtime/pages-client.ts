@@ -631,7 +631,18 @@ function App({
         rejectVisit = reject;
       });
 
+<<<<<<< void-preact
       const next: PreactPageResource = {
+=======
+      function abandon() {
+        if (terminalResource === next) {
+          terminalResource = null;
+        }
+        dispatch({ type: 'abandon', resource: prepared, location: currentUrl() });
+      }
+
+      const next: ReactPageResource = {
+>>>>>>> new upstream
         ...prepared,
         get resolvedUrl() {
           return prepared.resolvedUrl;
@@ -649,8 +660,7 @@ function App({
               if (activePendingNavigationId === prepared.id) {
                 activePendingNavigationId = null;
               }
-              // The browser is leaving or downloading a file: keep the current page.
-              dispatch({ type: 'abandon', resource: prepared, location: currentUrl() });
+              abandon();
               resolveVisit(undefined);
             } else if (resolveOnData) {
               pendingVisitSettlers.delete(prepared.id);
@@ -684,7 +694,7 @@ function App({
               isAbortError(error) ||
               isCallSiteActionError(error)
             ) {
-              dispatch({ type: 'abandon', resource: prepared, location: currentUrl() });
+              abandon();
               return undefined;
             }
             dispatch({ type: 'fail', resource: prepared, location: currentUrl() });

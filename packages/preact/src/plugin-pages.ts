@@ -5,10 +5,13 @@ import type { Plugin } from 'vite';
 import {
   createPagesPlugin,
   generateComponentManifest,
+  PAGE_HOT_EXPORTS,
+  PAGE_HOT_GLOBAL,
   resolveEffectiveLayoutChain,
   resolvePrefetchConfig,
 } from 'void/pages';
 import type {
+  ClientRoutingRule,
   PageScanResult,
   PagesPluginOptions,
   PrefetchConfig,
@@ -36,18 +39,62 @@ const WORKER_OPTIMIZE_DEPS = [
   'preact-render-to-string/stream',
 ];
 const NODE_MODULES_SEGMENT = /[\\/]node_modules[\\/]/;
+export const ISLAND_PAGE_PATTERN: RegExp = /\.island\.[jt]sx$/;
+export const ISLAND_COMPONENT_EXTENSIONS = ['.tsx', '.jsx', '.ts', '.js'] as const;
 
+<<<<<<< void-preact
 export function pagesPlugin(pagesDir: string, options?: PagesPluginOptions): Plugin {
+=======
+// SSR HTML bypasses transformIndexHtml, so @vitejs/plugin-react cannot inject
+// its Fast Refresh preamble. Without it, the dev client entry fails to load.
+// The renderer wraps it in a module script with the request's CSP nonce.
+const REACT_REFRESH_PREAMBLE = `
+  import RefreshRuntime from "/@react-refresh"
+  RefreshRuntime.injectIntoGlobalHook(window)
+  window.$RefreshReg$ = () => {}
+  window.$RefreshSig$ = () => (type) => type
+  window.__vite_plugin_react_preamble_installed__ = true
+  // Page modules accept updates to the exports the router reads (see void/pages' page-hot.ts).
+  const previousIgnoredExports = window.__getReactRefreshIgnoredExports
+  window.__getReactRefreshIgnoredExports = (options) => {
+    const ignored = previousIgnoredExports?.call(window, options) ?? []
+    return window.${PAGE_HOT_GLOBAL}?.files.has(options.id) ? [...ignored, ...${JSON.stringify(PAGE_HOT_EXPORTS)}] : ignored
+  }
+`;
+
+/** Generated code for `preamble(nonce)`, which renders the dev preamble script. */
+export function preambleFunction(isDev: boolean): string {
+  return `const PREAMBLE = ${JSON.stringify(isDev ? REACT_REFRESH_PREAMBLE : '')};
+const preamble = (nonce) => PREAMBLE && \`<script type="module"\${nonceAttr(nonce)}>\${PREAMBLE}</script>\`;`;
+}
+
+export type ReactPagesPluginOptions = PagesPluginOptions & {
+  /**
+   * React's `progressiveChunkSize`: once the page passes this many bytes, finished
+   * `<Suspense>` boundaries over 500 bytes stream after the shell instead of inline.
+   * Defaults to `Infinity`, so only boundaries still waiting on data stream later.
+   */
+  progressiveChunkSize?: number;
+};
+
+export function pagesPlugin(pagesDir: string, options?: ReactPagesPluginOptions): Plugin {
+>>>>>>> new upstream
   const root = options?.root ?? dirname(pagesDir);
   const pagesOptimizeEntries = `${relative(root, pagesDir)}/**/*.{js,jsx,ts,tsx}`;
   return createPagesPlugin(pagesDir, {
     name: 'void-preact:pages',
     root,
     deployRecovery: options?.deployRecovery,
+<<<<<<< void-preact
     generateRenderer(scan) {
       return generateRendererModule(scan, pagesDir);
+=======
+    prefetchContext: options?.prefetch?.context,
+    generateRenderer(scan, isDev) {
+      return generateRendererModule(scan, pagesDir, isDev, options?.progressiveChunkSize);
+>>>>>>> new upstream
     },
-    generateClient(scan, staticPageData) {
+    generateClient(scan, staticPageData, routingRules, prefetchContext) {
       return generateClientEntry(
         scan,
         pagesDir,
@@ -55,6 +102,8 @@ export function pagesPlugin(pagesDir: string, options?: PagesPluginOptions): Plu
         options?.prefetch,
         staticPageData,
         options?.scrollRestoration,
+        routingRules,
+        prefetchContext,
       );
     },
     async config({ isDev, scan }) {
@@ -180,11 +229,11 @@ function clientOptimizeEntries(
   // Only hydrated components run in the browser; island pages and their
   // unmarked imports may depend on Worker-only packages.
   for (const file of islandFiles) {
-    if (!/\.island\.(tsx|jsx)$/.test(file)) {
+    if (!ISLAND_PAGE_PATTERN.test(file)) {
       continue;
     }
     for (const { specifier } of findIslandImports(readFileSync(file, 'utf8'), file)) {
-      const component = resolveSpecifier(specifier, dirname(file), ['.tsx', '.jsx', '.ts', '.js']);
+      const component = resolveSpecifier(specifier, dirname(file), ISLAND_COMPONENT_EXTENSIONS);
       if (component) {
         browserFiles.add(component);
       }
@@ -196,16 +245,48 @@ function clientOptimizeEntries(
   );
 }
 
+<<<<<<< void-preact
 function generateRendererModule(scan: PageScanResult, pagesDir: string): string {
+=======
+function generateRendererModule(
+  scan: PageScanResult,
+  pagesDir: string,
+  isDev: boolean,
+  progressiveChunkSize?: number,
+): string {
+  // String(), not JSON: JSON writes Infinity as null.
+  const chunkSizeOption =
+    progressiveChunkSize === undefined
+      ? ''
+      : `\n\t    progressiveChunkSize: ${String(progressiveChunkSize)},`;
+
+>>>>>>> new upstream
   return `
 import { renderPreactPage } from "void-preact/pages-server";
+import { nonceAttr } from "void/pages-head";
 
 ${generateComponentManifest(scan, pagesDir)}
 
+<<<<<<< void-preact
 export async function renderPage(pageObj, assetTags, requestUrl) {
   return renderPreactPage({ pageObj, assetTags, components, layoutTree, requestUrl });
 }
 renderPage.preambleScript = "";
+=======
+${preambleFunction(isDev)}
+
+	export async function renderPage(pageObj, assetTags, requestUrl) {
+	  return renderPreactPage({
+	    pageObj,
+	    assetTags,
+	    components,
+	    layoutTree,
+	    requestUrl,
+	    preambleScript: preamble(assetTags.nonce),${chunkSizeOption}
+	  });
+}
+renderPage.preamble = preamble;
+>>>>>>> new upstream
 `;
 }
 
@@ -216,10 +297,13 @@ function generateClientEntry(
   prefetch?: PrefetchConfig,
   staticPageData?: StaticPageDataBuildOptions,
   scrollRestoration?: boolean,
+  routingRules: Array<ClientRoutingRule> = [],
+  prefetchContext = 'undefined',
 ): string {
   const { defaultStrategy, hoverDelay, cacheFor } = resolvePrefetchConfig(prefetch);
   return `
 	import { startPreactPages } from "void-preact/pages-client";
+	import { latestHotPageModule } from "void/pages-client";
 	import { parseCacheFor } from "void/pages-prefetch";
 	
 	${generateComponentManifest(scan, pagesDir)}
@@ -230,7 +314,10 @@ function generateClientEntry(
 	  routeMeta,
   boundaryManifest,
   dev: import.meta.env.DEV,
+  hotPageModule: import.meta.env.DEV ? latestHotPageModule : undefined,
 	  matchRoute,
+	  prefetchContext: ${prefetchContext},
+	  routingRules: ${JSON.stringify(routingRules)},
 	  staticPageData: ${!!staticPageData?.enabled},
 	  staticPageDataFastPath: ${!!staticPageData?.fastPath},
 	  viewTransitions: ${!!viewTransitions},

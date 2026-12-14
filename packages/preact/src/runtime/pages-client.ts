@@ -12,10 +12,12 @@ import {
 import { memo } from 'preact/compat';
 import {
   createRouterFacade,
+  createRouterPageReader,
   createPageNavigationEngine,
   idleNavigationState,
   isAbortError,
   isCallSiteActionError,
+  matchRouterPage,
   refreshPage,
   pageBoundarySlots,
   showTerminalPageError,
@@ -23,6 +25,7 @@ import {
 } from 'void/pages-client';
 import type {
   BoundaryManifest,
+  ClientRoutingRule,
   PageNavigationEngine,
   PageNavigationResource,
   PageNavigationResult,
@@ -54,11 +57,16 @@ type PreactComponent = ComponentModule['default'];
 export type PreactPagesConfig = Readonly<{
   boundaryManifest?: BoundaryManifest;
   dev?: boolean;
+  hotPageModule?: (id: string) => ComponentModule | undefined;
   components: Record<string, () => Promise<ComponentModule>>;
   layoutTree: Record<string, Array<string>>;
-  routeMeta: Record<string, { island?: boolean; prerender?: boolean }>;
+  routeMeta: Record<string, { island?: boolean; prerender?: boolean; clientProps?: boolean }>;
   /** Page id for a decoded pathname. */
   matchRoute(path: string): string | null;
+  /** Like `matchRoute`, with the page's params. */
+  /** Loads the prefetch context modules whose factories build each page's `prefetch` context. */
+  prefetchContext?: () => Promise<ReadonlyArray<{ default?: unknown }>>;
+  routingRules?: ReadonlyArray<ClientRoutingRule>;
   staticPageData: boolean;
   staticPageDataFastPath: boolean;
   viewTransitions: boolean;
@@ -238,9 +246,11 @@ function prerenderedRouteUrl(pageData: PreactPageData): string | null {
 function navigationForResource(resource: PageNavigationResource): NavigationState {
   const method = resource.method.toUpperCase();
   const isSubmitting = method !== 'GET';
+  const location = new URL(resource.fetchUrl + resource.hash, window.location.origin);
   return {
     state: isSubmitting ? 'submitting' : 'loading',
-    location: new URL(resource.fetchUrl + resource.hash, window.location.origin),
+    location,
+    page: matchRouterPage(location, window.location.origin),
     method:
       method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE'
         ? method
@@ -303,8 +313,14 @@ function appReducer(state: AppState, action: AppAction): AppState {
   }
 }
 
+<<<<<<< void-preact
 function createRouter(engine: PageNavigationEngine<PreactComponent>): VoidRouter {
+=======
+function createRouter(engine: PageNavigationEngine<ReactComponent>): VoidRouter {
+  const readPage = createRouterPageReader();
+>>>>>>> new upstream
   const router: VoidRouter = {
+    prefetchScope: engine.prefetchScope,
     _hoverDelay: engine._hoverDelay,
     _prefetchDefaultStrategy: engine._prefetchDefaultStrategy,
     get url() {
@@ -318,6 +334,9 @@ function createRouter(engine: PageNavigationEngine<PreactComponent>): VoidRouter
     },
     get params() {
       return {};
+    },
+    get page() {
+      return readPage(this.url);
     },
     get _pageQuery() {
       return EMPTY_QUERY;
@@ -339,6 +358,9 @@ function createRouter(engine: PageNavigationEngine<PreactComponent>): VoidRouter
     },
     flushAll() {
       engine.flushAll();
+    },
+    isPrefetched(href) {
+      return engine.isPrefetched(href);
     },
   };
   return router;
@@ -395,8 +417,9 @@ const RouteResource = memo(function RouteResource({
       },
       () => routeParams,
       () => routeQuery,
+      () => result?.prefetchSignal,
     );
-  }, [outerRouter, pageDataUrl, resource.fetchUrl, resource.hash, routeParams, routeQuery]);
+  }, [outerRouter, pageDataUrl, resource.fetchUrl, resource.hash, routeParams, routeQuery, result]);
 
   const PageComponent = result.component;
   const boundaries = pageBoundarySlots(
@@ -631,7 +654,18 @@ function App({
         rejectVisit = reject;
       });
 
+<<<<<<< void-preact
       const next: PreactPageResource = {
+=======
+      function abandon() {
+        if (terminalResource === next) {
+          terminalResource = null;
+        }
+        dispatch({ type: 'abandon', resource: prepared, location: currentUrl() });
+      }
+
+      const next: ReactPageResource = {
+>>>>>>> new upstream
         ...prepared,
         get resolvedUrl() {
           return prepared.resolvedUrl;
@@ -649,8 +683,7 @@ function App({
               if (activePendingNavigationId === prepared.id) {
                 activePendingNavigationId = null;
               }
-              // The browser is leaving or downloading a file: keep the current page.
-              dispatch({ type: 'abandon', resource: prepared, location: currentUrl() });
+              abandon();
               resolveVisit(undefined);
             } else if (resolveOnData) {
               pendingVisitSettlers.delete(prepared.id);
@@ -684,7 +717,7 @@ function App({
               isAbortError(error) ||
               isCallSiteActionError(error)
             ) {
-              dispatch({ type: 'abandon', resource: prepared, location: currentUrl() });
+              abandon();
               return undefined;
             }
             dispatch({ type: 'fail', resource: prepared, location: currentUrl() });
@@ -829,6 +862,8 @@ export async function startPreactPages(config: PreactPagesConfig): Promise<Preac
     layoutTree: config.layoutTree,
     routeMeta: config.routeMeta,
     matchRoute: config.matchRoute,
+    prefetchContext: config.prefetchContext,
+    routingRules: config.routingRules,
     staticPageData: config.staticPageData,
     staticPageDataFastPath: config.staticPageDataFastPath,
     viewTransitions: config.viewTransitions,
@@ -839,9 +874,10 @@ export async function startPreactPages(config: PreactPagesConfig): Promise<Preac
     scrollRestoration: config.scrollRestoration,
     boundaryManifest: config.boundaryManifest,
     dev: config.dev,
+    hotPageModule: config.hotPageModule,
   }).catch((error: unknown) => {
     if (config.boundaryManifest && Object.keys(config.boundaryManifest.plans).length) {
-      showTerminalPageError();
+      showTerminalPageError(undefined, { error, dev: config.dev });
     }
     throw error;
   });
@@ -889,6 +925,7 @@ export async function startPreactPages(config: PreactPagesConfig): Promise<Preac
                 resource
                   ? (resource.resolvedUrl ?? resource.fetchUrl + resource.hash)
                   : currentUrl(),
+                { error, dev: config.dev },
               );
             },
           },

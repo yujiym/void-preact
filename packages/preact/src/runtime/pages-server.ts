@@ -20,11 +20,13 @@ type ComponentModule = { default: ComponentType<any> };
 
 export type PreactPagesServerConfig = Readonly<{
   pageObj: PageObject;
-  assetTags: { css: string; preloads: string; body: string };
+  assetTags: { css: string; preloads: string; body: string; nonce?: string };
   components: Record<string, () => Promise<ComponentModule>>;
   layoutTree: Record<string, Array<string>>;
   requestUrl?: string;
   preambleScript?: string;
+  /** React's `progressiveChunkSize`. Defaults to keeping every finished boundary inline. */
+  progressiveChunkSize?: number;
 }>;
 
 function createPendingDeferred(): Promise<never> {
@@ -91,7 +93,12 @@ export async function renderPreactPage({
   layoutTree,
   requestUrl,
   preambleScript = '',
+<<<<<<< void-preact
 }: PreactPagesServerConfig): Promise<ReadableStream<Uint8Array>> {
+=======
+  progressiveChunkSize = Number.POSITIVE_INFINITY,
+}: ReactPagesServerConfig): Promise<ReadableStream<Uint8Array>> {
+>>>>>>> new upstream
   const PageComponent = (await components[pageObj.component]()).default;
   const layoutIds = layoutTree[pageObj.component] || [];
   const layoutComponents = await Promise.all(
@@ -128,6 +135,7 @@ export async function renderPreactPage({
     ),
   );
 
+<<<<<<< void-preact
   const renderElement = pageObj.deferredKeys
     ? h(Fragment, null, element, h('template', { id: DEFERRED_SHELL_END_ID }))
     : element;
@@ -137,8 +145,42 @@ export async function renderPreactPage({
   renderStream.allReady.catch(() => {});
   const appStream = await readShell(renderStream);
   const renderedAppStream = pageObj.deferredKeys ? readDeferredShell(appStream) : appStream;
+=======
+  // React calls onError inside its work loop, so it must not throw. The outer
+  // Suspense turns page errors into a client-render fallback; fail the render
+  // instead when they happen before the shell, so the caller serves its error page.
+  let shellError: { error: unknown } | undefined;
+  let shellSent = false;
+  const deferredAbort = pageObj.deferredKeys ? new AbortController() : undefined;
+  const appStream = await renderToReadableStream(element, {
+    // React outlines finished boundaries once the flushed HTML passes this size and reveals
+    // them with $RC after a paint plus ~300ms. By default keep them inline, so only boundaries
+    // that are still pending when the shell flushes stream later.
+    progressiveChunkSize,
+    nonce: assetTags.nonce,
+    signal: deferredAbort?.signal,
+    onError(error) {
+      if (error === DEFERRED_SHELL_CANCEL_REASON) {
+        return DEFERRED_SHELL_DIGEST;
+      }
+      if (shellSent) {
+        console.error(error);
+        return;
+      }
+      shellError ??= { error };
+    },
+  });
+  if (shellError) {
+    await appStream.cancel(shellError.error);
+    throw shellError.error;
+  }
+  shellSent = true;
+  // Void streams deferred values separately. Let React finish its fallback
+  // boundaries with an identifiable digest instead of truncating its stream.
+  deferredAbort?.abort(DEFERRED_SHELL_CANCEL_REASON);
+>>>>>>> new upstream
   const pageData = serializePageData(pageObj);
-  const headHtml = pageObj.head ? renderHeadToString(pageObj.head) : '';
+  const headHtml = pageObj.head ? renderHeadToString(pageObj.head, assetTags.nonce) : '';
   const htmlAttrs = pageObj.head ? renderHtmlAttrs(pageObj.head) : '';
   const bodyAttrs = pageObj.head ? renderBodyAttrs(pageObj.head) : '';
 

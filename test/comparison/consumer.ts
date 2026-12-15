@@ -65,7 +65,7 @@ export function prepareConsumers(artifacts: string): Prepared {
     }
     const dependencies = {
       void: manifest.peerDependencies.void,
-      vite: '8.3.5',
+      vite: '8.4.2',
       '@babel/core': '7.28.0',
       '@void/md': manifest.peerDependencies.void,
       valibot: '1.5.0',

@@ -20,9 +20,11 @@ import {
   editIslandSource,
 } from 'void/pages-islands-plugin';
 import type { IslandSourceEdit } from 'void/pages-islands-plugin';
-import { REACT_REFRESH_PREAMBLE } from './plugin-pages.ts';
-
-const COMPONENT_EXTENSIONS = ['.tsx', '.jsx', '.ts', '.js'];
+import {
+  ISLAND_COMPONENT_EXTENSIONS,
+  ISLAND_PAGE_PATTERN,
+  preambleFunction,
+} from './plugin-pages.ts';
 
 const HYDRATE_ISLAND = `
 async function hydrateIsland(el, mod, props, frontmatter) {
@@ -50,7 +52,7 @@ export function islandsPlugin(
   let pageScan: PageScanResult | null = null;
   let isDev = false;
   const root = options?.root ?? dirname(pagesDir);
-  const islandManifest = createIslandManifest(root, COMPONENT_EXTENSIONS);
+  const islandManifest = createIslandManifest(root, ISLAND_COMPONENT_EXTENSIONS);
   let cssFiles = new Set<string>();
   let resolvedConfig: ResolvedConfig | null = null;
 
@@ -131,7 +133,7 @@ export function islandsPlugin(
       //   2. An inline wrapper that adds data-island/data-props/data-hydrate attributes
       // This also populates the islandManifest for the client entry.
       transform: {
-        filter: { id: /\.island\.(tsx|jsx)$/ },
+        filter: { id: ISLAND_PAGE_PATTERN },
         handler(code, id) {
           if (/import\s+\{[^}]*\buseForm\b/.test(code)) {
             this.warn(
@@ -194,8 +196,6 @@ function generateIslandRenderer(
   mdScriptIds: Set<string>,
   pagesNeedingClientJS: Set<string>,
 ): string {
-  const preambleScript = isDev ? REACT_REFRESH_PREAMBLE : '';
-
   const mdScriptIdsCode = `const __mdClientScriptIds = new Set(${JSON.stringify([...mdScriptIds])});`;
   const needsJSCode = `const __pagesNeedingClientJS = new Set(${JSON.stringify([...pagesNeedingClientJS])});`;
 
@@ -203,14 +203,14 @@ function generateIslandRenderer(
 import React from "react";
 import { renderToString } from "react-dom/server";
 import { SharedContext, ErrorsContext, ParamsContext, FrontmatterContext } from "@void/react";
-import { renderHeadToString, renderHtmlAttrs, renderBodyAttrs } from "void/pages-head";
+import { nonceAttr, renderHeadToString, renderHtmlAttrs, renderBodyAttrs } from "void/pages-head";
 import { islandFrontmatterScript } from "void/pages-server";
 
 ${generateComponentManifest(scan, pagesDir)}
 ${mdScriptIdsCode}
 ${needsJSCode}
 
-const PREAMBLE_SCRIPT = ${JSON.stringify(preambleScript)};
+${preambleFunction(isDev)}
 
 function escapeAttr(s) {
   return String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
@@ -253,13 +253,13 @@ export async function renderIslandPage(pageObj, assetTags) {
     ? islandFrontmatterScript(__pageModule.frontmatter)
     : "";
   const __mdScriptAttr = __mdClientScriptIds.has(pageObj.component) ? \` data-md-script="\${escapeAttr(pageObj.component)}"\` : "";
-  const headHtml = pageObj.head ? renderHeadToString(pageObj.head) : "";
+  const headHtml = pageObj.head ? renderHeadToString(pageObj.head, assetTags.nonce) : "";
   const htmlAttrs = pageObj.head ? renderHtmlAttrs(pageObj.head) : "";
   const bodyAttrs = pageObj.head ? renderBodyAttrs(pageObj.head) : "";
 
   return \`<!doctype html>
 <html\${htmlAttrs}>
-<head>\${headHtml}\${PREAMBLE_SCRIPT}\${assetTags.css}\${__pagesNeedingClientJS.has(pageObj.component) ? assetTags.preloads : ""}</head>
+<head>\${headHtml}\${preamble(assetTags.nonce)}\${assetTags.css}\${__pagesNeedingClientJS.has(pageObj.component) ? assetTags.preloads : ""}</head>
 <body\${bodyAttrs}>
   <div id="app"\${__mdScriptAttr}>\${html}</div>
   \${__frontmatterScript}\${__pagesNeedingClientJS.has(pageObj.component) ? assetTags.body : ""}

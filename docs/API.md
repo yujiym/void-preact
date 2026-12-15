@@ -6,6 +6,7 @@
 | --- | --- | --- |
 | Void components and hooks, including `Link`, `Form`, `useForm`, and router hooks | Supported | Import them from `void-preact`. The upstream runtime export names are retained; the comparison exercises navigation, validation, server actions, and islands. |
 | `voidReact` plugin | Supported with rename | Use `voidPreact` from `void-preact/plugin`. Its preset option is named `preact` instead of `react`. |
+| `progressiveChunkSize` plugin option | Unsupported | `voidPreact` does not accept it. Finished `<Suspense>` boundaries always render inline, as `@void/react` does by default. |
 | `use`, `Suspense` | Supported | Also exported from `void-preact`. Deferred SSR and hydration are verified for the exact supported dependency pair. |
 | `useFormStatus` | Partial | Import the adapter's implementation from `void-preact`. It provides `pending`; React's other status fields are not implemented. |
 | `<form action={fn}>` | Partial | The function runs with `FormData`, and pending state is tracked. Uncontrolled inputs retain their values after success instead of resetting as in React. |

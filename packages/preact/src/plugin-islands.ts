@@ -20,8 +20,7 @@ import {
   editIslandSource,
 } from 'void/pages-islands-plugin';
 import type { IslandSourceEdit } from 'void/pages-islands-plugin';
-
-const COMPONENT_EXTENSIONS = ['.tsx', '.jsx', '.ts', '.js'];
+import { ISLAND_COMPONENT_EXTENSIONS, ISLAND_PAGE_PATTERN } from './plugin-pages.ts';
 
 const HYDRATE_ISLAND = `
 async function hydrateIsland(el, mod, props, frontmatter) {
@@ -36,7 +35,7 @@ export function islandsPlugin(
   let pageScan: PageScanResult | null = null;
   let isDev = false;
   const root = options?.root ?? dirname(pagesDir);
-  const islandManifest = createIslandManifest(root, COMPONENT_EXTENSIONS);
+  const islandManifest = createIslandManifest(root, ISLAND_COMPONENT_EXTENSIONS);
   let cssFiles = new Set<string>();
   let resolvedConfig: ResolvedConfig | null = null;
 
@@ -117,7 +116,7 @@ export function islandsPlugin(
       //   2. An inline wrapper that adds data-island/data-props/data-hydrate attributes
       // This also populates the islandManifest for the client entry.
       transform: {
-        filter: { id: /\.island\.(tsx|jsx)$/ },
+        filter: { id: ISLAND_PAGE_PATTERN },
         handler(code, id) {
           if (/import\s+\{[^}]*\buseForm\b/.test(code)) {
             this.warn(
@@ -234,7 +233,7 @@ export async function renderIslandPage(pageObj, assetTags) {
     ? islandFrontmatterScript(__pageModule.frontmatter)
     : "";
   const __mdScriptAttr = __mdClientScriptIds.has(pageObj.component) ? \` data-md-script="\${escapeAttr(pageObj.component)}"\` : "";
-  const headHtml = pageObj.head ? renderHeadToString(pageObj.head) : "";
+  const headHtml = pageObj.head ? renderHeadToString(pageObj.head, assetTags.nonce) : "";
   const htmlAttrs = pageObj.head ? renderHtmlAttrs(pageObj.head) : "";
   const bodyAttrs = pageObj.head ? renderBodyAttrs(pageObj.head) : "";
 

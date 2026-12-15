@@ -18,7 +18,8 @@ tools/port/overlay/        hand-owned files that replace generated ones
 tools/ci/                 package and CI checks
 packages/preact/src/       the adapter, same file names as packages/react/src
 packages/preact/test/unit, integration, fixtures   generated from upstream
-packages/preact/test/preact/                       hand-written tests
+packages/preact/test/void/                         generated Void test fixture
+packages/preact/test/preact/                       hand-written tests and helpers
 test/*.ts                 generated shared contract and helpers
 test/comparison/          installed React and Preact comparison
 test/comparison/app/      canonical comparison app

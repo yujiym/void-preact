@@ -9,6 +9,7 @@ import {
   resolvePrefetchConfig,
 } from 'void/pages';
 import type {
+  ClientRoutingRule,
   PageScanResult,
   PagesPluginOptions,
   PrefetchConfig,
@@ -36,6 +37,8 @@ const WORKER_OPTIMIZE_DEPS = [
   'preact-render-to-string/stream',
 ];
 const NODE_MODULES_SEGMENT = /[\\/]node_modules[\\/]/;
+export const ISLAND_PAGE_PATTERN: RegExp = /\.island\.[jt]sx$/;
+export const ISLAND_COMPONENT_EXTENSIONS = ['.tsx', '.jsx', '.ts', '.js'] as const;
 
 export function pagesPlugin(pagesDir: string, options?: PagesPluginOptions): Plugin {
   const root = options?.root ?? dirname(pagesDir);
@@ -44,10 +47,11 @@ export function pagesPlugin(pagesDir: string, options?: PagesPluginOptions): Plu
     name: 'void-preact:pages',
     root,
     deployRecovery: options?.deployRecovery,
+    prefetchContext: options?.prefetch?.context,
     generateRenderer(scan) {
       return generateRendererModule(scan, pagesDir);
     },
-    generateClient(scan, staticPageData) {
+    generateClient(scan, staticPageData, routingRules, prefetchContext) {
       return generateClientEntry(
         scan,
         pagesDir,
@@ -55,6 +59,8 @@ export function pagesPlugin(pagesDir: string, options?: PagesPluginOptions): Plu
         options?.prefetch,
         staticPageData,
         options?.scrollRestoration,
+        routingRules,
+        prefetchContext,
       );
     },
     async config({ isDev, scan }) {
@@ -180,11 +186,11 @@ function clientOptimizeEntries(
   // Only hydrated components run in the browser; island pages and their
   // unmarked imports may depend on Worker-only packages.
   for (const file of islandFiles) {
-    if (!/\.island\.(tsx|jsx)$/.test(file)) {
+    if (!ISLAND_PAGE_PATTERN.test(file)) {
       continue;
     }
     for (const { specifier } of findIslandImports(readFileSync(file, 'utf8'), file)) {
-      const component = resolveSpecifier(specifier, dirname(file), ['.tsx', '.jsx', '.ts', '.js']);
+      const component = resolveSpecifier(specifier, dirname(file), ISLAND_COMPONENT_EXTENSIONS);
       if (component) {
         browserFiles.add(component);
       }
@@ -205,7 +211,7 @@ ${generateComponentManifest(scan, pagesDir)}
 export async function renderPage(pageObj, assetTags, requestUrl) {
   return renderPreactPage({ pageObj, assetTags, components, layoutTree, requestUrl });
 }
-renderPage.preambleScript = "";
+renderPage.preamble = () => "";
 `;
 }
 
@@ -216,10 +222,13 @@ function generateClientEntry(
   prefetch?: PrefetchConfig,
   staticPageData?: StaticPageDataBuildOptions,
   scrollRestoration?: boolean,
+  routingRules: Array<ClientRoutingRule> = [],
+  prefetchContext = 'undefined',
 ): string {
   const { defaultStrategy, hoverDelay, cacheFor } = resolvePrefetchConfig(prefetch);
   return `
 	import { startPreactPages } from "void-preact/pages-client";
+	import { latestHotPageModule } from "void/pages-client";
 	import { parseCacheFor } from "void/pages-prefetch";
 	
 	${generateComponentManifest(scan, pagesDir)}
@@ -230,7 +239,10 @@ function generateClientEntry(
 	  routeMeta,
   boundaryManifest,
   dev: import.meta.env.DEV,
+  hotPageModule: import.meta.env.DEV ? latestHotPageModule : undefined,
 	  matchRoute,
+	  prefetchContext: ${prefetchContext},
+	  routingRules: ${JSON.stringify(routingRules)},
 	  staticPageData: ${!!staticPageData?.enabled},
 	  staticPageDataFastPath: ${!!staticPageData?.fastPath},
 	  viewTransitions: ${!!viewTransitions},

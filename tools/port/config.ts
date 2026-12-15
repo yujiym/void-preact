@@ -35,6 +35,8 @@ const config: PortConfig = {
     'LICENSE',
     '.node-version',
     'packages/react',
+    'packages/void/src/pages/action-key.ts',
+    'packages/void/test/fixtures/csp-page-app.ts',
     'playground/react-pages',
     'test/browser-helpers.ts',
     'test/fixture-dir.ts',
@@ -44,9 +46,12 @@ const config: PortConfig = {
     'test/islands-plugin-contract.ts',
     'test/pages-browser.ts',
     'test/pages-client-contract.ts',
+    'test/pages-csp-contract.ts',
     'test/pages-island-contract.ts',
     'test/pages-plugin-contract.ts',
+    'test/pages-router-page-contract.ts',
     'test/private-pages-build.ts',
+    'test/server-supervisor.ts',
   ],
 
   rewrites: [
@@ -62,6 +67,7 @@ const config: PortConfig = {
   generate: [
     ['test/', 'test/'],
     ['packages/react/test/', 'packages/preact/test/'],
+    ['packages/void/test/fixtures/', 'packages/preact/test/void/'],
     ['playground/react-pages/', 'playground/preact-pages/'],
   ],
 
@@ -79,6 +85,7 @@ const config: PortConfig = {
     'runtime/action.ts',
     'runtime/deferred-shell.ts',
     'runtime/page-streams.ts',
+    'runtime/use-head.ts',
     'runtime/use-island-form.ts',
     'runtime/use-navigation.ts',
     'runtime/use-page-query.ts',
@@ -107,7 +114,8 @@ const config: PortConfig = {
     },
   ],
 
-  dropped: [],
+  // Tests React's progressiveChunkSize. preact-render-to-string never moves finished boundaries out of the shell.
+  dropped: ['packages/preact/test/integration/progressive-chunk-size.test.ts'],
 
   testRewrites: [
     {
@@ -338,6 +346,102 @@ const config: PortConfig = {
       to: "import type { VNode } from 'preact';\nimport { createElement, Suspense, use } from 'react';",
       reason: 'Imports the VNode type the rewritten page component returns.',
     },
+    {
+      file: 'test/pages-router-page-contract.ts',
+      from: "import { renderVoidConfig } from '../packages/void/src/config-write.ts';\nimport { readConfig } from '../packages/void/src/config.ts';",
+      to: "import { readConfig, renderVoidConfig } from '../packages/preact/test/preact/void-config.ts';",
+      reason: "The published void package does not export these config helpers.",
+    },
+    {
+      file: 'packages/preact/test/integration/preact-pages-match.test.ts',
+      from: "import { renderVoidConfig } from '../../../void/src/config-write.ts';\nimport { readConfig } from '../../../void/src/config.ts';",
+      to: "import { readConfig, renderVoidConfig } from '../preact/void-config.ts';",
+      reason: "The published void package does not export these config helpers.",
+    },
+    {
+      file: 'packages/preact/test/unit/page-action-result.test.ts',
+      from: "'../../../void/src/pages/action-key.ts'",
+      to: "'../../../../upstream/packages/void/src/pages/action-key.ts'",
+      reason: "The published void package does not export this helper. It has no imports, so the test loads the upstream snapshot.",
+    },
+    {
+      file: 'test/pages-csp-contract.ts',
+      from: "'../packages/void/test/fixtures/csp-page-app.ts'",
+      to: "'../packages/preact/test/void/csp-page-app.ts'",
+      reason: "The fixture is generated into the adapter package, where void and hono resolve.",
+    },
+    {
+      file: 'packages/preact/test/void/csp-page-app.ts',
+      from: "import { PAGES_PROTOCOL_VERSION } from '@void/edge';\n",
+      to: "",
+      reason: "PAGES_PROTOCOL_VERSION is only exported by the transitive @void/edge.",
+    },
+    {
+      file: 'packages/preact/test/void/csp-page-app.ts',
+      from: "import { defer } from '../../src/pages/defer.ts';\nimport { defineMiddleware } from '../../src/runtime/handler/index.ts';\nimport { createClientAssetTags } from '../../src/runtime/routing/assets.ts';\nimport { createRoutingRuntime } from '../../src/runtime/routing/index.ts';\nimport type { RoutingRuntime } from '../../src/runtime/routing/index.ts';\nimport { createPageGetHandler } from '../../src/runtime/routing/pages.ts';\nimport type { PageRouteOptions } from '../../src/runtime/routing/pages.ts';\n",
+      to: "import { defer, defineMiddleware } from 'void';\nimport { createClientAssetTags, createPageGetHandler, createRoutingRuntime } from '../../node_modules/void/dist/runtime/routing/index.mjs';\n\ntype PageRouteOptions = Parameters<typeof createPageGetHandler>[0];\ntype RoutingRuntime = ReturnType<typeof createRoutingRuntime>;\nconst PAGES_PROTOCOL_VERSION = '2';\n",
+      reason: "This repo uses the published void package; upstream's monorepo source is outside it. The routing runtime is not a public entry, so it is imported by path.",
+    },
+    {
+      file: 'packages/preact/test/integration/pages-csp-nonce.test.ts',
+      from: "  // The deferred prop suspends, so React streams the boundary's client render script.\n",
+      to: "",
+      reason: "Preact's deferred shell is cut before its stream script, so no framework script is emitted here. test/preact/pages-server.test.ts covers that script's nonce.",
+    },
+    {
+      file: 'packages/preact/test/integration/pages-csp-nonce.test.ts',
+      from: "  frameworkScript: '$RX(',\n",
+      to: "",
+      reason: "Preact's deferred shell is cut before its stream script, so no framework script is emitted here. test/preact/pages-server.test.ts covers that script's nonce.",
+    },
+    {
+      file: 'packages/preact/test/unit/pages-server.test.ts',
+      from: "  Page: (props: P) => ReturnType<typeof createElement>,",
+      to: "  Page: (props: P) => VNode<any>,",
+      reason: "A page component may return a VNode of any element.",
+    },
+    {
+      file: 'packages/preact/test/unit/pages-server.test.ts',
+      from: "function Late(): ReturnType<typeof createElement> {",
+      to: "function Late(): VNode {",
+      reason: "ReturnType of Preact's overloaded createElement is an element-specific VNode that a component cannot return.",
+    },
+    {
+      file: 'packages/preact/test/unit/pages-server.test.ts',
+      from: "createElement(Late),",
+      to: "createElement(Late, null),",
+      reason: "Preact types require an explicit props argument for createElement.",
+    },
+    {
+      file: 'packages/preact/test/unit/pages-server.test.ts',
+      from: "<!--$--><p>${content}</p><!--/$-->",
+      to: "<main><p>${content}</p>",
+      reason: "React writes `$` markers, `<template>` placeholders and `$RC`. preact-render-to-string writes finished boundaries without markers and streams pending ones as `$s` ranges and `<preact-island>`.",
+    },
+    {
+      file: 'packages/preact/test/unit/pages-server.test.ts',
+      from: "expect(html).not.toContain('$RC');",
+      to: "expect(html).not.toContain('<preact-island');",
+      reason: "React writes `$` markers, `<template>` placeholders and `$RC`. preact-render-to-string writes finished boundaries without markers and streams pending ones as `$s` ranges and `<preact-island>`.",
+    },
+    {
+      file: 'packages/preact/test/unit/pages-server.test.ts',
+      from: "expect(html).toContain('<!--$?--><template id=\"B:0\"></template><p>Loading</p>');",
+      to: "expect(html).toMatch(/<!--\\$s:\\d+--><p>Loading<\\/p>/);",
+      reason: "React writes `$` markers, `<template>` placeholders and `$RC`. preact-render-to-string writes finished boundaries without markers and streams pending ones as `$s` ranges and `<preact-island>`.",
+    },
+    {
+      file: 'packages/preact/test/unit/pages-server.test.ts',
+      from: "expect(html).toContain('$RC');",
+      to: "expect(html).toContain('<preact-island hidden');",
+      reason: "React writes `$` markers, `<template>` placeholders and `$RC`. preact-render-to-string writes finished boundaries without markers and streams pending ones as `$s` ranges and `<preact-island>`.",
+    },
+    {
+      file: 'packages/preact/test/integration/pages-csp-nonce.test.ts',
+      from: "import react from '@vitejs/plugin-react';",
+      to: "import react from '@preact/preset-vite';",
+      reason: "The adapter compiles pages with the Preact preset.",
+    },
   ],
 
   divergences: [
@@ -355,6 +459,11 @@ const config: PortConfig = {
       file: 'packages/preact/test/integration/preact-pages-client.test.ts',
       title: 'dev: client-only shells retain the React preamble and mount loader props',
       reason: 'Asserts the React Refresh preamble. Prefresh needs none.',
+    },
+    {
+      file: 'packages/preact/test/integration/preact-pages-client.test.ts',
+      title: 'keeps React Refresh exports ignored by other integrations',
+      reason: 'Asserts a React Refresh global. Prefresh accepts updates to modules with non-component exports without one.',
     },
     {
       file: 'packages/preact/test/unit/plugin-pages.test.ts',

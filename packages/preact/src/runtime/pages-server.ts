@@ -20,7 +20,7 @@ type ComponentModule = { default: ComponentType<any> };
 
 export type PreactPagesServerConfig = Readonly<{
   pageObj: PageObject;
-  assetTags: { css: string; preloads: string; body: string };
+  assetTags: { css: string; preloads: string; body: string; nonce?: string };
   components: Record<string, () => Promise<ComponentModule>>;
   layoutTree: Record<string, Array<string>>;
   requestUrl?: string;
@@ -132,13 +132,13 @@ export async function renderPreactPage({
     ? h(Fragment, null, element, h('template', { id: DEFERRED_SHELL_END_ID }))
     : element;
 
-  const renderStream = renderToReadableStream(renderElement);
+  const renderStream = renderToReadableStream(renderElement, { nonce: assetTags.nonce });
   // The first read reports a render error. allReady rejects with the same error.
   renderStream.allReady.catch(() => {});
   const appStream = await readShell(renderStream);
   const renderedAppStream = pageObj.deferredKeys ? readDeferredShell(appStream) : appStream;
   const pageData = serializePageData(pageObj);
-  const headHtml = pageObj.head ? renderHeadToString(pageObj.head) : '';
+  const headHtml = pageObj.head ? renderHeadToString(pageObj.head, assetTags.nonce) : '';
   const htmlAttrs = pageObj.head ? renderHtmlAttrs(pageObj.head) : '';
   const bodyAttrs = pageObj.head ? renderBodyAttrs(pageObj.head) : '';
 

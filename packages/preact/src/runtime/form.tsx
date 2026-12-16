@@ -10,7 +10,7 @@ import {
 } from 'void/pages-client';
 import './form-action.tsx';
 
-export type FormProps = Omit<
+type FormProps = Omit<
   FormHTMLAttributes<HTMLFormElement>,
   'action' | 'onSubmit' | 'method' | 'onError'
 > & {

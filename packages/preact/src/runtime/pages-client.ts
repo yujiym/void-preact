@@ -120,10 +120,18 @@ type AppAction =
       resource: PreactPageResource;
       navigation: NavigationState;
     }
+<<<<<<< void-preact
   | { type: 'reveal'; resource: PreactPageResource }
   | { type: 'finish'; resource: PreactPageResource; location: string }
   | { type: 'fail'; resource: PreactPageResource; location: string }
   | { type: 'abandon'; resource: PreactPageResource; location: string };
+=======
+  | { type: 'reveal'; resource: ReactPageResource }
+  | { type: 'finish'; resource: ReactPageResource; location: string }
+  | { type: 'fail'; resource: ReactPageResource; location: string }
+  | { type: 'abandon'; resource: ReactPageResource; location: string }
+  | { type: 'url'; location: string };
+>>>>>>> new upstream
 
 const deferredState = new WeakMap<object, DeferredResourceState>();
 const viewTransitionWaiters = new Map<number, () => void>();
@@ -309,6 +317,8 @@ function appReducer(state: AppState, action: AppAction): AppState {
         routeUrl: action.location,
         navigation: idleNavigationState(),
       };
+    case 'url':
+      return { ...state, routeUrl: action.location };
   }
 }
 
@@ -392,6 +402,7 @@ const RouteResource = memo(function RouteResource({
       throw new Error('pages: Missing router context for the page outlet.');
     }
     const pageUrl = encodedPageUrl(pageDataUrl);
+    const pagePath = pageUrl.split('?')[0];
     return createRouterFacade(
       outerRouter,
       () => {
@@ -399,6 +410,16 @@ const RouteResource = memo(function RouteResource({
         const outerPath = outerUrl.pathname + outerUrl.search;
         if (outerPath === pageUrl) {
           return outerPath + outerUrl.hash;
+        }
+        // The bar belongs to this page once its commit has run, since a shallow visit or a
+        // failed action moves the query without new page data. A revealing resource has not
+        // committed yet, so it keeps reporting the URL its data came from.
+        if (
+          committedResources.has(resource.id) &&
+          staticPagePath(outerUrl.pathname) === staticPagePath(pagePath)
+        ) {
+          // Keep the page's own path, which static hosts may spell with .html or a slash.
+          return pagePath + outerUrl.search + outerUrl.hash;
         }
         // Keep the query of a visit that loaded static page data. The outer URL keeps the hash
         // current after a same-page hash visit; during a reveal it still names the old page.
@@ -414,7 +435,16 @@ const RouteResource = memo(function RouteResource({
       () => routeQuery,
       () => result?.prefetchSignal,
     );
-  }, [outerRouter, pageDataUrl, resource.fetchUrl, resource.hash, routeParams, routeQuery, result]);
+  }, [
+    outerRouter,
+    pageDataUrl,
+    resource.id,
+    resource.fetchUrl,
+    resource.hash,
+    routeParams,
+    routeQuery,
+    result,
+  ]);
 
   const PageComponent = result.component;
   const boundaries = pageBoundarySlots(
@@ -619,24 +649,23 @@ function App({
       const resolveOnData =
         prepared.options.resolveOn === 'data' || prepared.options._resolveOnShell;
       if (prepared.immediate) {
+<<<<<<< void-preact
         const navigation = navigationForResource(prepared);
 
         activePendingNavigationId = prepared.id;
         dispatch({ type: 'begin', resource: prepared, navigation });
 
+=======
+        // A hash or shallow visit renders nothing, so it must not take the pending slot from a
+        // visit that is still loading. The URL follows a write that succeeded, and the
+        // navigation state stays with whatever visit is actually loading.
+        if (prepared.clientOnlyUrl) {
+          dispatch({ type: 'url', location: prepared.clientOnlyUrl });
+        }
+>>>>>>> new upstream
         return prepared.shell.then(
-          (result) => {
-            if (activePendingNavigationId === prepared.id) {
-              activePendingNavigationId = null;
-            }
-            dispatch({ type: 'finish', resource: prepared, location: currentUrl() });
-            return result?.pageData;
-          },
+          (result) => result?.pageData,
           (error: unknown) => {
-            if (activePendingNavigationId === prepared.id) {
-              activePendingNavigationId = null;
-            }
-            dispatch({ type: 'fail', resource: prepared, location: currentUrl() });
             throw error;
           },
         );

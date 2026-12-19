@@ -10,13 +10,18 @@ import {
 } from 'void/pages-client';
 import './form-action.tsx';
 
-export type FormProps = Omit<
+type FormProps = Omit<
   FormHTMLAttributes<HTMLFormElement>,
   'action' | 'onSubmit' | 'method' | 'onError'
 > & {
   form: FormModel<[FormData]>;
+<<<<<<< void-preact
   method?: FormMethod;
   renderError?: (error: VoidActionError) => ComponentChildren;
+=======
+  method?: FormMethod | undefined;
+  renderError?: ((error: VoidActionError) => ReactNode) | undefined;
+>>>>>>> new upstream
 };
 
 export function Form({ form, method = 'post', renderError, children, ...props }: FormProps): VNode {

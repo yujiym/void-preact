@@ -208,8 +208,23 @@ import { renderPreactPage } from "void-preact/pages-server";
 
 ${generateComponentManifest(scan, pagesDir)}
 
+<<<<<<< void-preact
 export async function renderPage(pageObj, assetTags, requestUrl) {
   return renderPreactPage({ pageObj, assetTags, components, layoutTree, requestUrl });
+=======
+${preambleFunction(isDev)}
+
+	export async function renderPage(pageObj, assetTags, requestUrl, request) {
+	  return renderPreactPage({
+	    pageObj,
+	    assetTags,
+	    components,
+	    layoutTree,
+	    requestUrl,
+	    request: request.raw,
+	    preambleScript: preamble(assetTags.nonce),${chunkSizeOption}
+	  });
+>>>>>>> new upstream
 }
 renderPage.preamble = () => "";
 `;

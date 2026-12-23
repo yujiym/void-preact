@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useContext, useLayoutEffect, useMemo, useRef } from 'react';
 import type { JSX, ReactNode } from 'react';
 import type {
   MouseEvent,
@@ -16,7 +16,9 @@ import {
   linkStatusAttributes,
   matchResolvedLink,
   linkPrefetchStrategies,
-  observeLinkVisible,
+  createLinkIntentPrefetch,
+  resolveLinkPrefetchUrl,
+  setupLinkPrefetch,
   prefetchLink,
   resolveLink,
 } from 'void/pages-client';
@@ -27,7 +29,7 @@ import type {
   LinkStatusOptions,
 } from 'void/pages-client';
 import { RouterContext } from './context.ts';
-import { useNavigation } from './use-navigation.ts';
+import { useNavigation, useNavigationSelection, useNavigationStore } from './use-navigation.ts';
 
 type CommonProps = BaseLinkProps & {
   children?: ReactNode | ((status: LinkStatus) => ReactNode);
@@ -51,24 +53,40 @@ export function useLinkStatus(
     () => matchResolvedLink(router, resolveLink({ href, method, data }), activeMatch),
     [activeMatch, data, href, method, router],
   );
-  return useMatchedLinkStatus(status);
+  return useStatus(status, status.pending(useNavigation()));
+}
+
+/** A visit can change only the Links to its destination, so the others shouldn't recheck. */
+function useLinkPending(match: LinkStatusMatch): boolean {
+  const store = useNavigationStore();
+  const path = match.pendingPath;
+  const subscribe = useCallback(
+    (listener: () => void) =>
+      path === undefined ? undefined : store.subscribePending(path, listener),
+    [path, store],
+  );
+  return useNavigationSelection(store, subscribe, (navigation) => match.pending(navigation));
 }
 
 /** Keeps one object per status value so memoized children and effects skip unchanged updates. */
-function useMatchedLinkStatus(match: LinkStatusMatch): LinkStatus {
+function useStatus(match: LinkStatusMatch, pending: boolean): LinkStatus {
   const { current, active } = match;
-  const pending = match.pending(useNavigation());
   return useMemo(() => ({ current, active, pending }), [active, current, pending]);
 }
 
-function LinkContent({
-  match,
-  render,
-}: {
+type LinkContentProps = {
   match: LinkStatusMatch;
   render: (status: LinkStatus) => JSX.Element;
-}): JSX.Element {
-  const status = useMatchedLinkStatus(match);
+};
+
+function LinkContent({ match, render }: LinkContentProps): JSX.Element {
+  const status = useStatus(match, useLinkPending(match));
+  return useMemo(() => render(status), [render, status]);
+}
+
+/** Render-prop children can act on pending, so it must commit with the visit, as in hooks. */
+function RenderPropLinkContent({ match, render }: LinkContentProps): JSX.Element {
+  const status = useStatus(match, match.pending(useNavigation()));
   return useMemo(() => render(status), [render, status]);
 }
 
@@ -77,7 +95,7 @@ export function Link({
   method = 'GET',
   data,
   preserveScroll = false,
-  preserveState = false,
+  preserveState,
   replace = false,
   reloadDocument = false,
   viewTransition,
@@ -100,7 +118,6 @@ export function Link({
   const setElementRef = useCallback((element: HTMLElement | null) => {
     elementRef.current = element;
   }, []);
-  const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const link = useMemo(
     () => resolveLink({ href, method, data, prefetch, reloadDocument }),
     [data, href, method, prefetch, reloadDocument],
@@ -116,11 +133,24 @@ export function Link({
     [activeMatch, link, router],
   );
   const hoverDelay = router?._hoverDelay ?? 75;
-
-  const doPrefetch = useCallback(
+  const prefetchHref = strategies.length ? resolveLinkPrefetchUrl(router, link.href) : undefined;
+  const prefetchSource = router?._schedulePrefetch ?? router;
+  const prefetchRouter = useRef(router);
+  const requestPrefetch = useCallback(
     () => prefetchLink(router, link.href, cacheFor),
     [cacheFor, link.href, router],
   );
+  const intentPrefetch = useMemo(() => {
+    if (!prefetchSource || strategies.length === 0) {
+      return;
+    }
+    return createLinkIntentPrefetch(hoverDelay);
+  }, [hoverDelay, prefetchSource, strategies]);
+
+  // Route updates replace the facade while keeping the same prefetch scheduler.
+  useLayoutEffect(() => {
+    prefetchRouter.current = router;
+  }, [router]);
 
   const onClick = useCallback(
     (event: MouseEvent) => {
@@ -159,24 +189,18 @@ export function Link({
       if (event.defaultPrevented) {
         return;
       }
-      if (hoverTimerRef.current) {
-        clearTimeout(hoverTimerRef.current);
-      }
-      hoverTimerRef.current = setTimeout(doPrefetch, hoverDelay);
+      intentPrefetch?.startHover(requestPrefetch);
     },
-    [doPrefetch, hoverDelay, onMouseEnterProp],
+    [intentPrefetch, onMouseEnterProp, requestPrefetch],
   );
 
   const onMouseLeave = useCallback(
     (event: MouseEvent) => {
       const callback: MouseEventHandler | undefined = onMouseLeaveProp;
       callback?.(event);
-      if (hoverTimerRef.current) {
-        clearTimeout(hoverTimerRef.current);
-        hoverTimerRef.current = null;
-      }
+      intentPrefetch?.cancelHover();
     },
-    [onMouseLeaveProp],
+    [intentPrefetch, onMouseLeaveProp],
   );
 
   const onFocus = useCallback(
@@ -184,10 +208,10 @@ export function Link({
       const callback: FocusEventHandler | undefined = onFocusProp;
       callback?.(event);
       if (!event.defaultPrevented) {
-        doPrefetch();
+        intentPrefetch?.request(requestPrefetch);
       }
     },
-    [doPrefetch, onFocusProp],
+    [intentPrefetch, onFocusProp, requestPrefetch],
   );
 
   const onMouseDown = useCallback(
@@ -195,10 +219,10 @@ export function Link({
       const callback: MouseEventHandler | undefined = onMouseDownProp;
       callback?.(event);
       if (!event.defaultPrevented) {
-        doPrefetch();
+        intentPrefetch?.request(requestPrefetch);
       }
     },
-    [doPrefetch, onMouseDownProp],
+    [intentPrefetch, onMouseDownProp, requestPrefetch],
   );
 
   const onTouchStart = useCallback(
@@ -206,34 +230,27 @@ export function Link({
       const callback: TouchEventHandler | undefined = onTouchStartProp;
       callback?.(event);
       if (!event.defaultPrevented) {
-        doPrefetch();
+        intentPrefetch?.request(requestPrefetch);
       }
     },
-    [doPrefetch, onTouchStartProp],
+    [intentPrefetch, onTouchStartProp, requestPrefetch],
   );
 
-  useEffect(() => {
-    if (strategies.length === 0) {
+  // Cancel outgoing link work during the DOM commit, before the router refills the queue.
+  useLayoutEffect(() => {
+    if (!intentPrefetch) {
       return;
     }
 
-    if (strategies.includes('mount')) {
-      doPrefetch();
-    }
-
-    const stopObserving =
-      strategies.includes('visible') && elementRef.current
-        ? observeLinkVisible(elementRef.current, doPrefetch)
-        : null;
-
-    return () => {
-      if (hoverTimerRef.current) {
-        clearTimeout(hoverTimerRef.current);
-        hoverTimerRef.current = null;
-      }
-      stopObserving?.();
-    };
-  }, [doPrefetch, strategies]);
+    return setupLinkPrefetch({
+      element: elementRef.current,
+      router: prefetchRouter.current,
+      href: prefetchHref,
+      cacheFor,
+      strategies,
+      intentPrefetch,
+    });
+  }, [cacheFor, intentPrefetch, prefetchHref, strategies]);
 
   const eventHandlers = useMemo(() => {
     const handlers: LinkEventHandlers = {
@@ -283,8 +300,10 @@ export function Link({
     [style],
   );
 
+  const Content = typeof children === 'function' ? RenderPropLinkContent : LinkContent;
+
   return (
-    <LinkContent
+    <Content
       match={statusMatch}
       render={(status) => {
         const attributes = linkStatusAttributes(status);

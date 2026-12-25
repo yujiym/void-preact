@@ -8,15 +8,8 @@ import {
   PAGE_HOT_EXPORTS,
   PAGE_HOT_GLOBAL,
   resolveEffectiveLayoutChain,
-  resolvePrefetchConfig,
 } from 'void/pages';
-import type {
-  ClientRoutingRule,
-  PageScanResult,
-  PagesPluginOptions,
-  PrefetchConfig,
-  StaticPageDataBuildOptions,
-} from 'void/pages';
+import type { PageScanResult, PagesPluginOptions } from 'void/pages';
 import { findIslandImports, resolveSpecifier } from 'void/pages-islands-plugin';
 
 export type { PrefetchConfig } from 'void/pages';
@@ -74,17 +67,10 @@ export function pagesPlugin(pagesDir: string, options?: ReactPagesPluginOptions)
     generateRenderer(scan, isDev) {
       return generateRendererModule(scan, pagesDir, isDev, options?.progressiveChunkSize);
     },
-    generateClient(scan, staticPageData, routingRules, prefetchContext) {
-      return generateClientEntry(
-        scan,
-        pagesDir,
-        options?.viewTransitions,
-        options?.prefetch,
-        staticPageData,
-        options?.scrollRestoration,
-        routingRules,
-        prefetchContext,
-      );
+    client: {
+      runtime: '@void/react/pages-client',
+      start: 'startReactPages',
+      options,
     },
     async config({ isDev, scan }) {
       // In dev mode, exclude @void/react from dep optimization so the
@@ -239,56 +225,17 @@ ${generateComponentManifest(scan, pagesDir)}
 
 ${preambleFunction(isDev)}
 
-	export async function renderPage(pageObj, assetTags, requestUrl) {
+	export async function renderPage(pageObj, assetTags, requestUrl, request) {
 	  return renderReactPage({
 	    pageObj,
 	    assetTags,
 	    components,
 	    layoutTree,
 	    requestUrl,
+	    request: request.raw,
 	    preambleScript: preamble(assetTags.nonce),${chunkSizeOption}
 	  });
 }
 renderPage.preamble = preamble;
 `;
-}
-
-function generateClientEntry(
-  scan: PageScanResult,
-  pagesDir: string,
-  viewTransitions?: boolean,
-  prefetch?: PrefetchConfig,
-  staticPageData?: StaticPageDataBuildOptions,
-  scrollRestoration?: boolean,
-  routingRules: Array<ClientRoutingRule> = [],
-  prefetchContext = 'undefined',
-): string {
-  const { defaultStrategy, hoverDelay, cacheFor } = resolvePrefetchConfig(prefetch);
-  return `
-	import { startReactPages } from "@void/react/pages-client";
-	import { latestHotPageModule } from "void/pages-client";
-	import { parseCacheFor } from "void/pages-prefetch";
-	
-	${generateComponentManifest(scan, pagesDir)}
-
-	const { router } = await startReactPages({
-	  components,
-	  layoutTree,
-	  routeMeta,
-  boundaryManifest,
-  dev: import.meta.env.DEV,
-  hotPageModule: import.meta.env.DEV ? latestHotPageModule : undefined,
-	  matchRoute,
-	  prefetchContext: ${prefetchContext},
-	  routingRules: ${JSON.stringify(routingRules)},
-	  staticPageData: ${!!staticPageData?.enabled},
-	  staticPageDataFastPath: ${!!staticPageData?.fastPath},
-	  viewTransitions: ${!!viewTransitions},
-	  scrollRestoration: ${scrollRestoration !== false},
-	  prefetchHoverDelay: ${hoverDelay},
-	  prefetchDefaultCacheFor: parseCacheFor(${JSON.stringify(cacheFor)}),
-	  prefetchDefaultStrategy: ${JSON.stringify(defaultStrategy)},
-	});
-	export { router };
-	`;
 }

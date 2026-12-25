@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { dirname } from 'pathslash';
 import type { Plugin, ResolvedConfig } from 'vite';
-import { generateComponentManifest, scanPages } from 'void/pages';
+import { generateComponentManifest } from 'void/pages';
 import type { PageScanResult } from 'void/pages';
 import {
   createIslandManifest,
@@ -18,6 +18,7 @@ import {
   ISLANDS_CLIENT_ENTRY_ID,
   findIslandImports,
   editIslandSource,
+  readProjectPages,
 } from 'void/pages-islands-plugin';
 import type { IslandSourceEdit } from 'void/pages-islands-plugin';
 import { ISLAND_COMPONENT_EXTENSIONS, ISLAND_PAGE_PATTERN } from './plugin-pages.ts';
@@ -57,7 +58,7 @@ export function islandsPlugin(
 
       async buildStart() {
         if (existsSync(pagesDir)) {
-          pageScan = await scanPages(root, {
+          pageScan = await readProjectPages(root, {
             pagesDir,
             environment: isDev ? 'dev' : 'prod',
           });
@@ -182,8 +183,13 @@ function generateIslandRenderer(
   const needsJSCode = `const __pagesNeedingClientJS = new Set(${JSON.stringify([...pagesNeedingClientJS])});`;
 
   return `
+<<<<<<< void-preact
 import { h } from "preact";
 import { renderToString } from "preact-render-to-string";
+=======
+import React from "react";
+import { renderReactIslandHtml } from "void-preact/pages-server";
+>>>>>>> new upstream
 import { SharedContext, ErrorsContext, ParamsContext, FrontmatterContext } from "void-preact";
 import { renderHeadToString, renderHtmlAttrs, renderBodyAttrs } from "void/pages-head";
 import { islandFrontmatterScript } from "void/pages-server";
@@ -225,8 +231,7 @@ export async function renderIslandPage(pageObj, assetTags) {
       )
     )
   );
-
-  const html = renderToString(element);
+  const html = await renderReactIslandHtml(element, assetTags.nonce);
   // Islands hydrate as separate roots. Send the page frontmatter so their
   // useFrontmatter() returns the same value in the browser.
   const __frontmatterScript = __pagesNeedingClientJS.has(pageObj.component) && html.includes("data-island=")

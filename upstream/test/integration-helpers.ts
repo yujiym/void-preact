@@ -1,27 +1,30 @@
 // Platform scripts import this file into a program that also loads Workers types, which declare
 // `process` as `any`. Load the Node types first, so that `process` keeps its Node type there.
 /// <reference types="node" />
-import { execSync, spawn } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import type { ChildProcessWithoutNullStreams, SpawnOptions } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  realpathSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from 'node:fs';
+  cp,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
+import { request as httpRequest } from 'node:http';
 import { createServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { basename, join, relative } from 'node:path/posix';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
+import { execAsync } from './child-process.ts';
+import { pathExists } from './path-exists.ts';
 
 export { createPackageFixtureDir } from './fixture-dir.ts';
 
@@ -55,7 +58,7 @@ const GENERATED_PLAYGROUND_ENTRIES = new Set([
 export type IsolatedPlayground = {
   root: string;
   workspacePath: string;
-  cleanup: () => void;
+  cleanup: () => Promise<void>;
 };
 
 function shouldCopyPlaygroundPath(sourceRoot: string, path: string): boolean {
@@ -66,21 +69,61 @@ function shouldCopyPlaygroundPath(sourceRoot: string, path: string): boolean {
   return relativePath === '' || !GENERATED_PLAYGROUND_ENTRIES.has(topLevelEntry);
 }
 
+export async function linkFixtureDependencies(
+  sourceNodeModules: string,
+  fixtureNodeModules: string,
+  exclude: ReadonlyArray<string>,
+): Promise<void> {
+  const linkDependency = async (source: string, destination: string) =>
+    await symlink(
+      await realpath(source),
+      destination,
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+  // Linking the whole directory leaves pnpm's relative package links behind
+  // a Windows junction at a different depth. Pin each package's real target.
+  await Promise.all(
+    (await readdir(sourceNodeModules, { withFileTypes: true })).map(async (entry) => {
+      if (exclude.includes(entry.name)) {
+        return;
+      }
+      if (!entry.isDirectory() && !entry.isSymbolicLink()) {
+        return;
+      }
+      if (entry.name.startsWith('.') && entry.name !== '.bin') {
+        return;
+      }
+      const source = join(sourceNodeModules, entry.name);
+      const destination = join(fixtureNodeModules, entry.name);
+      if (entry.name.startsWith('@')) {
+        await mkdir(destination);
+        await Promise.all(
+          (await readdir(source)).map((name) =>
+            linkDependency(join(source, name), join(destination, name)),
+          ),
+        );
+      } else {
+        await linkDependency(source, destination);
+      }
+    }),
+  );
+}
+
 /**
  * Copies a playground outside the workspace package globs so concurrent task-graph scans never
  * discover a manifest while the fixture is created or removed. Run Vite+ directly from the copy.
  * Dependencies stay linked to the installed source tree; generated state is deliberately not copied.
  */
-export function createIsolatedPlayground(
+export async function createIsolatedPlayground(
   workspaceRoot: string,
   sourceWorkspacePath: string,
-): IsolatedPlayground {
+): Promise<IsolatedPlayground> {
   const sourceRoot = join(workspaceRoot, sourceWorkspacePath);
   const playgroundLocal = join(workspaceRoot, 'playground-local', '.test-fixtures');
-  mkdirSync(playgroundLocal, { recursive: true });
-  const root = mkdtempSync(join(playgroundLocal, `test-${basename(sourceWorkspacePath)}-`));
+  await mkdir(playgroundLocal, { recursive: true });
+  const root = await mkdtemp(join(playgroundLocal, `test-${basename(sourceWorkspacePath)}-`));
 
-  cpSync(sourceRoot, root, {
+  await cp(sourceRoot, root, {
     recursive: true,
     filter(path) {
       // `cpSync` reports native backslash paths on Windows, while these workspace paths are
@@ -91,52 +134,24 @@ export function createIsolatedPlayground(
   });
 
   const sourceNodeModules = join(sourceRoot, 'node_modules');
-  if (existsSync(sourceNodeModules)) {
+  if (await pathExists(sourceNodeModules)) {
     const fixtureNodeModules = join(root, 'node_modules');
-    mkdirSync(fixtureNodeModules);
-    const linkDependency = (source: string, destination: string) =>
-      symlinkSync(
-        realpathSync(source),
-        destination,
-        process.platform === 'win32' ? 'junction' : 'dir',
-      );
-    // Linking the whole directory leaves pnpm's relative package links behind
-    // a Windows junction at a different depth. Pin each package's real target.
-    for (const entry of readdirSync(sourceNodeModules, { withFileTypes: true })) {
-      // Kit 3 writes project-specific generated configs here, not package dependencies.
-      if (entry.name === '$app') {
-        continue;
-      }
-      if (!entry.isDirectory() && !entry.isSymbolicLink()) {
-        continue;
-      }
-      if (entry.name.startsWith('.') && entry.name !== '.bin') {
-        continue;
-      }
-      const source = join(sourceNodeModules, entry.name);
-      const destination = join(fixtureNodeModules, entry.name);
-      if (entry.name.startsWith('@')) {
-        mkdirSync(destination);
-        for (const name of readdirSync(source)) {
-          linkDependency(join(source, name), join(destination, name));
-        }
-      } else {
-        linkDependency(source, destination);
-      }
-    }
+    await mkdir(fixtureNodeModules);
+    // Kit 3 writes project-specific generated configs in $app.
+    await linkFixtureDependencies(sourceNodeModules, fixtureNodeModules, ['$app']);
   }
 
   // Avoid duplicate workspace package names when multiple copies exist concurrently.
   const packagePath = join(root, 'package.json');
-  const packageJson = JSON.parse(readFileSync(packagePath, 'utf8')) as { name?: string };
+  const packageJson = JSON.parse(await readFile(packagePath, 'utf8')) as { name?: string };
   packageJson.name = `${packageJson.name ?? basename(sourceWorkspacePath)}-${basename(root)}`;
-  writeFileSync(packagePath, `${JSON.stringify(packageJson, null, 2)}\n`);
+  await writeFile(packagePath, `${JSON.stringify(packageJson, null, 2)}\n`);
 
   return {
     root,
     workspacePath: relative(workspaceRoot, root),
-    cleanup() {
-      rmSync(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+    async cleanup() {
+      await rm(root, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
     },
   };
 }
@@ -197,6 +212,37 @@ export type StartedServer = {
  * `Local: http://127.0.0.1:<port>/`, and the Node, Bun and Deno servers print
  * `Listening on http://…:<port>`.
  */
+/**
+ * Send a WebSocket upgrade request and resolve with the status of a non-upgrade response.
+ * Rejects if the server upgrades the connection or drops it.
+ */
+export function requestWebSocketUpgrade(
+  url: string,
+  headers: Record<string, string> = {},
+): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const request = httpRequest(url, {
+      headers: {
+        Connection: 'Upgrade',
+        Upgrade: 'websocket',
+        'Sec-WebSocket-Version': '13',
+        'Sec-WebSocket-Key': randomBytes(16).toString('base64'),
+        ...headers,
+      },
+    });
+    request.on('response', (response) => {
+      response.resume();
+      resolve(response.statusCode ?? 0);
+    });
+    request.on('upgrade', (_response, socket) => {
+      socket.destroy();
+      reject(new Error(`Expected ${url} not to upgrade`));
+    });
+    request.on('error', reject);
+    request.end();
+  });
+}
+
 export async function startServer(
   spawnServer: (port: number) => ReturnType<typeof spawn>,
   timeoutMs: number,
@@ -357,11 +403,14 @@ export function collectServerOutput(child: ReturnType<typeof spawn>): () => stri
 export async function killChild(child: ReturnType<typeof spawn>): Promise<void> {
   if (child.exitCode === null && child.signalCode === null) {
     let descendants: Array<number> = [];
+    // Listen before signalling: the child can exit while `taskkill` or `pgrep` runs, and an
+    // `exit` event emitted before this listener is lost.
+    const exited = once(child, 'exit');
     if (process.platform === 'win32' && child.pid) {
       // On Windows, SIGTERM doesn't propagate to child processes.
       // Use taskkill /T to kill the entire process tree (e.g. workerd.exe).
       try {
-        execSync(`taskkill /pid ${child.pid} /T /F`, { stdio: 'ignore' });
+        await execAsync(`taskkill /pid ${child.pid} /T /F`, { stdio: 'ignore' });
       } catch {
         // Process may have already exited
       }
@@ -370,14 +419,14 @@ export async function killChild(child: ReturnType<typeof spawn>): Promise<void> 
       // Grandchildren like vite → miniflare → workerd are NOT signalled
       // and become orphans that hold resource locks (D1 SQLite, ports).
       // Walk the process tree bottom-up so every descendant is killed.
-      descendants = killTree(child.pid, 'SIGTERM').filter((pid) => pid !== child.pid);
+      descendants = (await killTree(child.pid, 'SIGTERM')).filter((pid) => pid !== child.pid);
     } else {
       child.kill('SIGTERM');
     }
     let deadline: ReturnType<typeof setTimeout> | undefined;
     try {
       await Promise.race([
-        once(child, 'exit'),
+        exited,
         new Promise((resolve) => {
           deadline = setTimeout(resolve, 5000);
         }),
@@ -387,7 +436,7 @@ export async function killChild(child: ReturnType<typeof spawn>): Promise<void> 
     }
     if (child.exitCode === null && child.signalCode === null) {
       if (process.platform !== 'win32' && child.pid) {
-        killTree(child.pid, 'SIGKILL');
+        await killTree(child.pid, 'SIGKILL');
       } else {
         child.kill('SIGKILL');
       }
@@ -398,7 +447,10 @@ export async function killChild(child: ReturnType<typeof spawn>): Promise<void> 
     while (descendants.some(isAlive) && Date.now() < patience) {
       await delay(25);
     }
-    for (const pid of descendants.filter(isAlive)) {
+    for (const pid of descendants) {
+      if (!isAlive(pid)) {
+        continue;
+      }
       try {
         process.kill(pid, 'SIGKILL');
       } catch {
@@ -418,13 +470,13 @@ function isAlive(pid: number): boolean {
 }
 
 /** Signals a process and its descendants, deepest first, and returns every signalled pid. */
-function killTree(pid: number, signal: NodeJS.Signals): Array<number> {
+async function killTree(pid: number, signal: NodeJS.Signals): Promise<Array<number>> {
   // Find direct children before killing the parent, because once the
   // parent dies its children are reparented to init and pgrep -P won't
   // find them anymore.
   let childPids: Array<number> = [];
   try {
-    childPids = execSync(`pgrep -P ${pid}`, { encoding: 'utf8' })
+    childPids = (await execAsync(`pgrep -P ${pid}`, { encoding: 'utf8' }))
       .trim()
       .split('\n')
       .filter(Boolean)
@@ -432,7 +484,10 @@ function killTree(pid: number, signal: NodeJS.Signals): Array<number> {
   } catch {
     // pgrep exits 1 when no children are found
   }
-  const signalled = childPids.flatMap((childPid) => killTree(childPid, signal));
+  const signalled: Array<number> = [];
+  for (const childPid of childPids) {
+    signalled.push(...(await killTree(childPid, signal)));
+  }
   try {
     process.kill(pid, signal);
   } catch {

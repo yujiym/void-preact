@@ -1,10 +1,10 @@
-import { execFileSync } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright';
 import { describe, expect, it, beforeAll, afterAll, vi } from 'vite-plus/test';
 import { collectBrowserDiagnostics } from '../../../../test/browser-helpers.ts';
+import { execFileAsync } from '../../../../test/child-process.ts';
 import {
   createIsolatedPlayground,
   killChild,
@@ -21,11 +21,27 @@ import {
   writeHeadOverrideFixture,
 } from '../../../../test/pages-client-contract.ts';
 import {
+  registerSharedFormTests,
+  writeFormContractFixtures,
+} from '../../../../test/pages-form-contract.ts';
+import {
+  registerPageIdentityTests,
+  writePageIdentityFixture,
+} from '../../../../test/pages-identity-contract.ts';
+import {
   defineSharedIslandHmrTests,
   defineSharedClientPropsDevTests,
   defineSharedPagePrefetchHmrTest,
   defineSharedIslandTests,
 } from '../../../../test/pages-island-contract.ts';
+import {
+  registerConfirmLeaveTests,
+  writeConfirmLeaveFixture,
+} from '../../../../test/pages-leave-contract.ts';
+import {
+  registerSharedLiveStatusDevTest,
+  writeLiveStatusFixture,
+} from '../../../../test/pages-live-contract.ts';
 import { PAGES_PROTOCOL_VERSION } from '../../../edge/src/pages-protocol.ts';
 import { decodePageData, deserializePageData } from '../../../void/src/pages/serialize.ts';
 
@@ -37,6 +53,14 @@ declare global {
     __visitAwaitObserved?: string | null;
     __visitAwaitRenders?: number;
     __hashNavigationReady?: boolean;
+    __shallowRequests?: Array<string>;
+    __shallowPostError?: string;
+    __shallowRouter?: {
+      url: URL;
+      query: URLSearchParams;
+      visit(url: string, options?: Record<string, unknown>): Promise<void>;
+    };
+    __scrollCalls?: Array<Array<number>>;
     __headRefs?: {
       font: Element | null;
       stylesheet: Element | null;
@@ -76,14 +100,14 @@ let PREVIEW_BASE: string;
 
 let browser: Browser;
 
-function writeLateWorkerDep(
+async function writeLateWorkerDep(
   name: string,
   source: string,
   exports: string | Record<string, string> = './index.js',
 ) {
   const packageDir = join(LATE_WORKER_DEPS_ROOT, name);
-  mkdirSync(packageDir, { recursive: true });
-  writeFileSync(
+  await mkdir(packageDir, { recursive: true });
+  await writeFile(
     join(packageDir, 'package.json'),
     JSON.stringify({
       name: `@void-repro/${name}`,
@@ -92,22 +116,24 @@ function writeLateWorkerDep(
       exports,
     }),
   );
-  writeFileSync(join(packageDir, 'index.js'), source);
+  await writeFile(join(packageDir, 'index.js'), source);
 }
 
-function installLateWorkerDeps() {
-  rmSync(LATE_WORKER_DEPS_ROOT, { recursive: true, force: true });
-  writeLateWorkerDep('worker-only', 'export const value = "Worker value";', {
+async function installLateWorkerDeps() {
+  await rm(LATE_WORKER_DEPS_ROOT, { recursive: true, force: true });
+  await writeLateWorkerDep('worker-only', 'export const value = "Worker value";', {
     workerd: './index.js',
   });
-  writeLateWorkerDep('browser-only', 'export const value = "Browser value";');
-  writeLateWorkerDep('island-only', 'export const value = "Island value";');
-  for (const [file, source] of Object.entries(OPTIMIZER_PROBE_FILES)) {
-    const path = join(REACT_PAGES_ROOT, 'pages', file);
-    mkdirSync(join(path, '..'), { recursive: true });
-    writeFileSync(path, source);
-  }
-  writeLateWorkerDep(
+  await writeLateWorkerDep('browser-only', 'export const value = "Browser value";');
+  await writeLateWorkerDep('island-only', 'export const value = "Island value";');
+  await Promise.all(
+    Object.entries(OPTIMIZER_PROBE_FILES).map(async ([file, source]) => {
+      const path = join(REACT_PAGES_ROOT, 'pages', file);
+      await mkdir(join(path, '..'), { recursive: true });
+      await writeFile(path, source);
+    }),
+  );
+  await writeLateWorkerDep(
     'boundary',
     `import React from 'react';
 export function Boundary({ children }) {
@@ -115,21 +141,21 @@ export function Boundary({ children }) {
 }
 `,
   );
-  writeLateWorkerDep(
+  await writeLateWorkerDep(
     'cva',
     `export function cva(base) {
   return () => base;
 }
 `,
   );
-  writeLateWorkerDep(
+  await writeLateWorkerDep(
     'merge',
     `export function merge(...values) {
   return values.filter(Boolean).join(' ');
 }
 `,
   );
-  writeLateWorkerDep(
+  await writeLateWorkerDep(
     'slot',
     `import React from 'react';
 export function Slot({ children }) {
@@ -137,7 +163,7 @@ export function Slot({ children }) {
 }
 `,
   );
-  writeLateWorkerDep(
+  await writeLateWorkerDep(
     'stack',
     `import React from 'react';
 export default function Stack({ children, className }) {
@@ -211,52 +237,194 @@ export default function Layout({ children }: { children: ReactNode }) {
 }
 
 beforeAll(async () => {
-  fixture = createIsolatedPlayground(ROOT, 'playground/react-pages');
+  fixture = await createIsolatedPlayground(ROOT, 'playground/react-pages');
   REACT_PAGES_ROOT = fixture.root;
   REACT_PAGES_LAYOUT = join(REACT_PAGES_ROOT, 'pages/layout.tsx');
   LATE_WORKER_DEPS_ROOT = join(REACT_PAGES_ROOT, 'node_modules/@void-repro');
   const statusFixture = join(REACT_PAGES_ROOT, 'pages/navigation-status');
-  mkdirSync(statusFixture);
-  writeFileSync(
-    join(statusFixture, 'index.tsx'),
+  await mkdir(statusFixture);
+  // Both resolutions of "next" must match a route to detect a wrong prefetch.
+  await writeFile(
+    join(REACT_PAGES_ROOT, 'pages/next.tsx'),
     'export default function Page() { return null; }',
   );
-  writeFileSync(
+  await writeFile(
+    join(statusFixture, 'index.tsx'),
+    `import { Link } from '@void/react';
+export default function Page() { return <Link href="next" prefetch>Relative next</Link>; }`,
+  );
+  await writeFile(
     join(statusFixture, 'next.tsx'),
     'export default function Page() { return <h1>Arrived</h1>; }',
   );
-  writeFileSync(
+  await writeFile(
     join(statusFixture, 'layout.tsx'),
     `
-import { useLayoutEffect, useRef } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Link, NavigationContext, useLinkStatus, useNavigation, useRouter } from '@void/react';
 const href = '/navigation-status/next';
+function Completion({ clicked, pending, onDone }: { clicked: boolean; pending: boolean; onDone: () => void }) {
+  useEffect(() => {
+    if (clicked && !pending) onDone();
+  }, [clicked, pending, onDone]);
+  return null;
+}
 function Reader({ id }: { id: string }) {
   const { state } = useNavigation();
   const { pending } = useLinkStatus(href);
   const commits = useRef<HTMLOutputElement>(null);
+  const done = useRef<HTMLElement>(null);
+  const [clicked, setClicked] = useState(false);
+  const onDone = useCallback(() => {
+    done.current!.textContent += location.pathname + ' ';
+  }, []);
   useLayoutEffect(() => {
     commits.current!.textContent += state + '/' + pending + ' ';
   }, [state, pending]);
-  return <section id={id}><output ref={commits} /><Link href={href} prefetch={false}>
-    {({ pending }) => pending ? 'pending' : 'idle'}
-  </Link></section>;
+  return <section id={id}><output ref={commits} /><mark ref={done} />
+    <Link href={href} prefetch={false} onNavigate={() => setClicked(true)}>
+      {({ pending }) => <><Completion clicked={clicked} pending={pending} onDone={onDone} />{pending ? 'pending' : 'idle'}</>}
+    </Link></section>;
+}
+function ContextReader() {
+  const { state } = useContext(NavigationContext);
+  const commits = useRef<HTMLOutputElement>(null);
+  useLayoutEffect(() => {
+    commits.current!.textContent += state + ' ';
+  }, [state]);
+  return <p id="context"><span>{state}</span><output ref={commits} /></p>;
 }
 export default function Layout({ children }: { children: React.ReactNode }) {
   const url = useRouter().url;
   return <><Reader id="outer" /><NavigationContext.Provider
     value={{ state: 'loading', method: 'GET', location: new URL(href, url) }}>
     <Reader id="scoped" />
-  </NavigationContext.Provider>{children}</>;
+  </NavigationContext.Provider><ContextReader />{children}</>;
 }`,
   );
-  writeHeadOverrideFixture(REACT_PAGES_ROOT, 'react');
+  await writeHeadOverrideFixture(REACT_PAGES_ROOT, 'react');
+  await writePageIdentityFixture(REACT_PAGES_ROOT, 'react');
+  await writeConfirmLeaveFixture(REACT_PAGES_ROOT, 'react');
+  await writeFormContractFixtures(REACT_PAGES_ROOT, 'react');
+  await writeLiveStatusFixture(REACT_PAGES_ROOT, 'react');
+  await mkdir(join(REACT_PAGES_ROOT, 'pages/query-updater'));
+  await writeFile(
+    join(REACT_PAGES_ROOT, 'pages/query-updater/[id].tsx'),
+    `
+import { useRouter } from '@void/react';
+
+export default function QueryUpdaterPage() {
+  const router = useRouter();
+  const route = { pathname: '/query-updater/[id]', params: { id: router.params.id } };
+  async function update() {
+    await router.visit({ ...route, query: (previous) => ({ ...previous, sort: 'newest' }) });
+    await router.visit({ ...route, query: (previous) => ({ ...previous, tag: 'music' }) });
+  }
+  return <button id="update-query" onClick={update}>Update</button>;
+}
+`,
+  );
+  await writeFile(
+    join(REACT_PAGES_ROOT, 'pages/shallow.server.ts'),
+    `
+import { object, string } from 'valibot';
+import { defineHandler } from 'void';
+
+export type Props = Readonly<{ renderedAt: string }>;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+export const loader = defineHandler<Props>(async (c) => {
+  if (c.req.query('delay')) {
+    await sleep(1500);
+  }
+  return { renderedAt: new Date().toISOString() };
+});
+
+export const action = defineHandler.withValidator({ body: object({ panel: string() }) })(() => {
+  throw new Error('shallow action failed');
+});
+`,
+  );
+  await writeFile(
+    join(REACT_PAGES_ROOT, 'pages/shallow2.server.ts'),
+    `
+import { defineHandler } from 'void';
+
+export type Props = Readonly<{ renderedAt: string }>;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+export const loader = defineHandler<Props>(async (c) => {
+  if (c.req.query('delay')) {
+    await sleep(1500);
+  }
+  return { renderedAt: new Date().toISOString() };
+});
+`,
+  );
+  await writeFile(
+    join(REACT_PAGES_ROOT, 'pages/shallow2.tsx'),
+    `
+import type { Props } from './shallow2.server.ts';
+
+export default function ShallowTwoPage({ renderedAt }: Props) {
+  return <p id="shallow2-rendered-at">{renderedAt}</p>;
+}
+`,
+  );
+  await writeFile(
+    join(REACT_PAGES_ROOT, 'pages/shallow.tsx'),
+    `
+import { useNavigation, useRouter } from '@void/react';
+import { useEffect, useState } from 'react';
+import type { Props } from './shallow.server.ts';
+
+type ShallowWindow = Window & { __shallowRouter?: unknown };
+
+export default function ShallowPage({ renderedAt }: Props) {
+  const router = useRouter();
+  const navigation = useNavigation();
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    (window as ShallowWindow).__shallowRouter = router;
+  });
+  return (
+    <section>
+      <p id="shallow-url" style={{ whiteSpace: 'nowrap' }}>{router.url.pathname + router.url.search}</p>
+      <p id="shallow-panel">{router.query.get('panel') ?? ''}</p>
+      <p id="shallow-rendered-at">{renderedAt}</p>
+      <p id="shallow-nav">{navigation.state}</p>
+      <button id="shallow-a" type="button" onClick={() => void router.visit('?panel=a', { shallow: true })}>a</button>
+      <button id="shallow-files" type="button" onClick={() => void router.visit('?panel=files', { shallow: true, replace: true })}>files</button>
+      <button id="shallow-b" type="button" onClick={() => void router.visit('?panel=b', { shallow: true })}>b</button>
+      <button id="shallow-reset" type="button" onClick={() => void router.visit('?panel=reset', { shallow: true, preserveScroll: false })}>reset</button>
+      <button id="shallow-tick" type="button" onClick={() => setTick((value) => value + 1)}>{tick}</button>
+      <button id="shallow-fail" type="button" onClick={() => {
+        void router.visit('', { method: 'POST', data: { panel: 'boom' } }).catch((error: unknown) => {
+          (window as ShallowWindow).__shallowPostError = String(error);
+        });
+      }}>fail</button>
+      <div style={{ height: '2000px' }} />
+    </section>
+  );
+}
+`,
+  );
   browser = await launchPagesBrowser();
 });
 
 afterAll(async () => {
   await browser?.close();
-  fixture?.cleanup();
+  await fixture?.cleanup();
 });
 
 function defineClientTests(getBase: () => string, coverage: 'smoke' | 'full' = 'full') {
@@ -265,6 +433,329 @@ function defineClientTests(getBase: () => string, coverage: 'smoke' | 'full' = '
   const clientSuite = coverage === 'smoke' ? describe : describe.concurrent;
   clientSuite('shared client behavior', () => registerClientTests(getBase, coverage));
   describe.concurrent('deferred hydration', () => defineDeferredHydrationTests(getBase));
+  describe.concurrent('shallow visits', () => defineShallowVisitTests(getBase));
+}
+
+/** A shallow visit moves the URL of the page on screen without fetching or rendering it again. */
+function defineShallowVisitTests(getBase: () => string) {
+  const clickShallowButton = (page: Page, id: string) =>
+    // A pointer click scrolls the target into view first; the scroll assertions need the
+    // document to stay where the test put it.
+    page.evaluate((buttonId) => document.getElementById(buttonId)?.click(), id);
+
+  it('moves only the URL, and Back and Forward across its entries stay on the page', async () => {
+    const page = await browser.newPage();
+    try {
+      await page.goto(getBase() + '/shallow');
+      await page.waitForSelector('#app[data-hydrated="true"]');
+      const renderedAt = await page.textContent('#shallow-rendered-at');
+      await page.evaluate(() => {
+        window.__shallowRequests = [];
+        window.__scrollCalls = [];
+        const fetchOriginal = window.fetch.bind(window);
+        window.fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+          window.__shallowRequests?.push(String(input instanceof Request ? input.url : input));
+          return fetchOriginal(input, init);
+        };
+        const scrollOriginal = window.scrollTo.bind(window);
+        window.scrollTo = ((x: number | ScrollToOptions, y?: number) => {
+          window.__scrollCalls?.push(typeof x === 'number' ? [x, y ?? 0] : [x.top ?? 0, 0]);
+          if (typeof x === 'number') {
+            scrollOriginal(x, y ?? 0);
+          } else {
+            scrollOriginal(x);
+          }
+        }) as typeof window.scrollTo;
+      });
+
+      await page.evaluate(() => window.scrollTo(0, 400));
+      await page.evaluate(() => {
+        window.__scrollCalls = [];
+      });
+      await clickShallowButton(page, 'shallow-a');
+      await page.waitForFunction(() => location.search === '?panel=a');
+
+      expect(await page.textContent('#shallow-url')).toBe('/shallow?panel=a');
+      expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+      expect(await page.evaluate(() => window.__scrollCalls)).toEqual([]);
+
+      const entries = await page.evaluate(() => history.length);
+      await clickShallowButton(page, 'shallow-b');
+      await page.waitForFunction(() => location.search === '?panel=b');
+      await clickShallowButton(page, 'shallow-files');
+      await page.waitForFunction(() => location.search === '?panel=files');
+      // Replacing leaves the entries alone; the entry it replaces is the one for panel b.
+      expect(await page.evaluate(() => history.length)).toBe(entries + 1);
+
+      await page.evaluate(() => history.back());
+      await page.waitForFunction(() => location.search === '?panel=a');
+      await page.evaluate(() => history.forward());
+      await page.waitForFunction(() => location.search === '?panel=files');
+
+      expect(await page.textContent('#shallow-url')).toBe('/shallow?panel=files');
+      expect(await page.textContent('#shallow-panel')).toBe('files');
+      expect(await page.textContent('#shallow-rendered-at')).toBe(renderedAt);
+      expect(await page.evaluate(() => window.__shallowRequests)).toEqual([]);
+    } finally {
+      await page.context().close();
+    }
+  });
+
+  it('resets scroll on a shallow visit with preserveScroll false', async () => {
+    const page = await browser.newPage();
+    try {
+      await page.goto(getBase() + '/shallow');
+      await page.waitForSelector('#app[data-hydrated="true"]');
+
+      await page.evaluate(() => window.scrollTo(0, 400));
+      await clickShallowButton(page, 'shallow-reset');
+      await page.waitForFunction(() => location.search === '?panel=reset');
+
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+      expect(await page.textContent('#shallow-url')).toBe('/shallow?panel=reset');
+    } finally {
+      await page.context().close();
+    }
+  });
+
+  it('leaves a pending visit alone when a shallow update is valid', async () => {
+    const page = await browser.newPage();
+    try {
+      await page.goto(getBase() + '/shallow');
+      await page.waitForSelector('#app[data-hydrated="true"]');
+      const outcome = await page.evaluate(async () => {
+        const router = window.__shallowRouter;
+        if (!router) {
+          return { pending: 'no-router', shallow: '', href: '' };
+        }
+        const pending = router.visit('/shallow?delay=1&panel=served').then(
+          () => 'resolved',
+          (error: unknown) => 'rejected: ' + String(error),
+        );
+        let shallow = 'ok';
+        try {
+          await router.visit('?panel=b', { shallow: true });
+        } catch (error) {
+          shallow = 'rejected: ' + String(error);
+        }
+        const pendingOutcome = await Promise.race([
+          pending,
+          new Promise((resolve) => {
+            setTimeout(() => resolve('timeout'), 8000);
+          }),
+        ]);
+        return {
+          pending: pendingOutcome,
+          shallow,
+          href: location.pathname + location.search,
+        };
+      });
+
+      expect(outcome).toEqual({
+        pending: 'resolved',
+        shallow: 'ok',
+        href: '/shallow?delay=1&panel=served',
+      });
+      expect(await page.textContent('#shallow-panel')).toBe('served');
+    } finally {
+      await page.context().close();
+    }
+  });
+
+  it('renders a pending page after a shallow visit is rejected', async () => {
+    const page = await browser.newPage();
+    try {
+      // The loaded entry carries the delay, so going Back to it fetches slowly.
+      await page.goto(getBase() + '/shallow?delay=1');
+      await page.waitForSelector('#app[data-hydrated="true"]');
+      await page.evaluate(async () => {
+        await window.__shallowRouter?.visit('/shallow2');
+      });
+      await page.waitForFunction(() => location.pathname === '/shallow2');
+      const outcome = await page.evaluate(async () => {
+        const router = window.__shallowRouter;
+        if (!router) {
+          return { shallow: 'no-router', href: '', rendered: false };
+        }
+        history.back();
+        // Let popstate move the bar before the shallow visit resolves against it.
+        await new Promise((resolve) => {
+          setTimeout(resolve, 100);
+        });
+        let shallow = 'ok';
+        try {
+          await router.visit('?panel=stale', { shallow: true });
+        } catch (error) {
+          shallow = String(error);
+        }
+        await new Promise((resolve) => {
+          setTimeout(resolve, 2500);
+        });
+        return {
+          shallow,
+          href: location.pathname + location.search,
+          rendered: Boolean(document.getElementById('shallow-rendered-at')),
+        };
+      });
+
+      expect(outcome.shallow).toContain('only change the query and hash');
+      expect(outcome.href).toBe('/shallow?delay=1');
+      expect(outcome.rendered).toBe(true);
+    } finally {
+      await page.context().close();
+    }
+  });
+
+  for (const fragment of ['', '#top']) {
+    it(`shows the arriving entry when Back shares its URL with a shallow entry${fragment ? ' with a fragment' : ''}`, async () => {
+      const page = await browser.newPage();
+      try {
+        await page.goto(getBase() + '/shallow?panel=a' + fragment);
+        await page.waitForSelector('#app[data-hydrated="true"]');
+        const outcome = await page.evaluate(async () => {
+          const router = window.__shallowRouter;
+          if (!router) {
+            return null;
+          }
+          const stamp = () => document.getElementById('shallow-rendered-at')?.textContent ?? '';
+          const requests: Array<string> = [];
+          const original = window.fetch.bind(window);
+          window.fetch = (input, init) => {
+            requests.push(String(input instanceof Request ? input.url : input));
+            return original(input, init);
+          };
+
+          // A full visit renders ?panel=b, then a shallow replace reuses its entry with ?panel=a.
+          await router.visit('/shallow?panel=b');
+          await new Promise((resolve) => {
+            setTimeout(resolve, 200);
+          });
+          const bStamp = stamp();
+          await router.visit('?panel=a', { shallow: true, replace: true });
+          await new Promise((resolve) => {
+            setTimeout(resolve, 100);
+          });
+
+          const beforeBack = requests.length;
+          history.back();
+          await new Promise((resolve) => {
+            setTimeout(resolve, 2000);
+          });
+
+          return {
+            bStamp,
+            afterBackUrl: location.pathname + location.search + location.hash,
+            afterBackStamp: stamp(),
+            fetchesOnBack: requests.length - beforeBack,
+          };
+        });
+
+        expect(outcome).not.toBeNull();
+        // Back returns to the entry the document loaded with: the URL matches, the entry does not,
+        // so the page swaps to that entry's loader data instead of keeping ?panel=b on screen.
+        expect(outcome?.afterBackUrl).toBe('/shallow?panel=a' + fragment);
+        expect(outcome?.afterBackStamp).not.toBe(outcome?.bStamp);
+        expect(outcome?.fetchesOnBack).toBe(1);
+      } finally {
+        await page.context().close();
+      }
+    });
+  }
+
+  it('keeps the loading state of a slow visit while shallow visits come and go', async () => {
+    const page = await browser.newPage();
+    try {
+      await page.goto(getBase() + '/shallow');
+      await page.waitForSelector('#app[data-hydrated="true"]');
+      const outcome = await page.evaluate(async () => {
+        const router = window.__shallowRouter;
+        if (!router) {
+          return { during: '', afterRejected: '', afterValid: '', url: '', shallow: '' };
+        }
+        const state = () => document.getElementById('shallow-nav')?.textContent ?? '';
+        const url = () => document.getElementById('shallow-url')?.textContent ?? '';
+        const slow = router.visit('/shallow?delay=1&panel=served').then(
+          () => 'resolved',
+          () => 'rejected',
+        );
+        await new Promise((resolve) => {
+          setTimeout(resolve, 60);
+        });
+        const during = state();
+
+        let shallow = 'ok';
+        try {
+          // A page that is not on screen cannot be made shallow.
+          await router.visit('/shallow2', { shallow: true });
+        } catch (error) {
+          shallow = String(error);
+        }
+        const afterRejected = state();
+
+        await router.visit('?panel=b', { shallow: true });
+        // React commits the URL update a frame later than the history write.
+        await new Promise((resolve) => {
+          setTimeout(resolve, 100);
+        });
+        const afterValid = state();
+        const shallowUrl = url();
+
+        await Promise.race([
+          slow,
+          new Promise((resolve) => {
+            setTimeout(() => resolve('timeout'), 8000);
+          }),
+        ]);
+        return { during, afterRejected, afterValid, url: shallowUrl, shallow };
+      });
+
+      expect(outcome.during).toBe('loading');
+      expect(outcome.afterRejected).toBe('loading');
+      expect(outcome.afterValid).toBe('loading');
+      expect(outcome.url).toBe('/shallow?panel=b');
+      expect(outcome.shallow).toContain('only change the query and hash');
+    } finally {
+      await page.context().close();
+    }
+  });
+
+  it('keeps the shallow query after a failed action falls back to the page', async () => {
+    const page = await browser.newPage();
+    try {
+      // The page data carries its own query, so the fallback cannot borrow the bar's.
+      await page.goto(getBase() + '/shallow?panel=a');
+      await page.waitForSelector('#app[data-hydrated="true"]');
+      await clickShallowButton(page, 'shallow-b');
+      await page.waitForFunction(() => location.search === '?panel=b');
+      // The page router is read after the failure, so a stale DOM cannot pass the check.
+      const readRouter = () =>
+        page.evaluate(() => {
+          const router = window.__shallowRouter;
+          return {
+            url: router ? router.url.pathname + router.url.search : null,
+            panel: router ? router.query.get('panel') : null,
+            renderedAt: document.getElementById('shallow-rendered-at')?.textContent ?? null,
+          };
+        });
+      const before = await readRouter();
+
+      await page.evaluate(() => document.getElementById('shallow-fail')?.click());
+      await page.waitForFunction(() => Boolean(window.__shallowPostError), undefined, {
+        timeout: 15_000,
+      });
+      await page.waitForTimeout(200);
+
+      // The address bar still holds ?panel=b, so the page router keeps reporting it after the
+      // failed action fell back to the page the shallow visit belongs to. Re-rendering the page
+      // makes the DOM show what the router reports now, not what it reported before the failure.
+      await page.evaluate(() => document.getElementById('shallow-tick')?.click());
+      await page.waitForTimeout(100);
+      expect(await readRouter()).toEqual(before);
+      expect(await page.textContent('#shallow-panel')).toBe('b');
+    } finally {
+      await page.context().close();
+    }
+  });
 }
 
 function defineDeferredHydrationTests(getBase: () => string) {
@@ -529,6 +1020,8 @@ function registerClientTests(getBase: () => string, coverage: 'smoke' | 'full') 
   if (coverage === 'smoke') {
     return;
   }
+  registerPageIdentityTests({ getBase, newPage, waitForHydration });
+  registerConfirmLeaveTests({ framework: 'react', getBase, newPage, waitForHydration });
 
   let BASE: string;
   beforeAll(() => {
@@ -551,6 +1044,41 @@ function registerClientTests(getBase: () => string, coverage: 'smoke' | 'full') 
       throw error;
     }
   }
+
+  it.each(['hydration', 'replaceState'])(
+    'prefetches the clicked relative URL at a trailing slash after %s',
+    async (when) => {
+      const page = await newPage();
+      try {
+        // A static host can serve the canonical page at either spelling.
+        const canonical = BASE + '/navigation-status';
+        await page.route(canonical + '/', async (route) => {
+          await route.fulfill({ response: await route.fetch({ url: canonical }) });
+        });
+        await page.goto(when === 'hydration' ? canonical + '/' : canonical);
+        await waitForHydration(page);
+        if (when === 'replaceState') {
+          await page.evaluate(() =>
+            history.replaceState(history.state, '', location.pathname + '/'),
+          );
+        }
+        const link = page.getByRole('link', { name: 'Relative next' });
+        const target = await link.evaluate((a: HTMLAnchorElement) => a.href);
+        const prefetched = page.waitForResponse(
+          (response) => response.request().headers().purpose === 'prefetch',
+        );
+        await link.hover();
+        const response = await prefetched;
+        expect(response.url()).toBe(target);
+        await response.finished();
+        await link.click();
+        await page.waitForURL(target);
+        await page.getByRole('heading', { name: 'Arrived' }).waitFor();
+      } finally {
+        await page.context().close();
+      }
+    },
+  );
 
   it.for(['default', 'commit'] as const)(
     'router.visit resolves after the React navigation commits with %s completion',
@@ -612,10 +1140,15 @@ function registerClientTests(getBase: () => string, coverage: 'smoke' | 'full') 
     }
   });
 
-  it('hydrates scoped Links and commits pending status together with navigation', async () => {
+  it('hydrates NavigationContext readers and scoped Links, and commits Link pending status with navigation', async () => {
     const page = await newPage();
     const errors: Array<string> = [];
     page.on('pageerror', (error) => errors.push(error.message));
+    page.on('console', (message) => {
+      if (message.type() === 'error') {
+        errors.push(message.text());
+      }
+    });
     let release = () => {};
     const waiting = new Promise<void>((resolve) => {
       release = resolve;
@@ -627,20 +1160,46 @@ function registerClientTests(getBase: () => string, coverage: 'smoke' | 'full') 
       });
       await page.goto(BASE + '/navigation-status');
       await waitForHydration(page);
-      expect(await page.locator('#scoped a').textContent()).toBe('pending');
       expect(await page.locator('#outer a').textContent()).toBe('idle');
+      expect(await page.locator('#scoped output').textContent()).toBe('loading/true ');
+      expect(await page.locator('#scoped a').textContent()).toBe('pending');
+      expect(await page.locator('#context span').textContent()).toBe('idle');
       expect(errors).toEqual([]);
       await page.click('#outer a');
       await page.waitForSelector('#outer a[data-void-pending]');
       const commits = await page.locator('#outer output').textContent();
       expect(commits).toContain('loading/true');
       expect(commits).not.toContain('loading/false');
+      expect(await page.locator('#context span').textContent()).toBe('loading');
+      expect(await page.locator('#outer mark').textContent()).toBe('');
       release();
       await page.waitForURL('**/navigation-status/next');
       await page.waitForSelector('#outer a:not([data-void-pending])');
       expect(await page.locator('#outer output').textContent()).not.toContain('idle/true');
+      await page.waitForSelector('#context span:text-is("idle")');
+      expect(await page.locator('#context output').textContent()).toBe('idle loading idle ');
+      expect(await page.locator('#outer mark').textContent()).toBe('/navigation-status/next ');
+      expect(errors).toEqual([]);
     } finally {
       release();
+      await page.context().close();
+    }
+  });
+
+  it.each([
+    ['a plain path', '/query-updater/alice'],
+    ['an escaped path', '/query-updater/a%5Cb'],
+  ])('starts each query update from the page on screen at %s', async (_name, pathname) => {
+    const page = await newPage();
+    try {
+      await page.goto(BASE + pathname + '?sort=popular&tag=books');
+      await waitForHydration(page);
+
+      await page.click('#update-query');
+      await page.waitForURL((url) => url.searchParams.get('tag') === 'music');
+
+      expect(page.url()).toBe(BASE + pathname + '?sort=newest&tag=music');
+    } finally {
       await page.context().close();
     }
   });
@@ -1091,9 +1650,9 @@ describe('react-pages client (dev)', () => {
 
   beforeAll(
     async () => {
-      originalLayout = readFileSync(REACT_PAGES_LAYOUT, 'utf8');
-      installLateWorkerDeps();
-      writeFileSync(REACT_PAGES_LAYOUT, lateWorkerDepLayout());
+      originalLayout = await readFile(REACT_PAGES_LAYOUT, 'utf8');
+      await installLateWorkerDeps();
+      await writeFile(REACT_PAGES_LAYOUT, lateWorkerDepLayout());
 
       const serverTimeout = process.platform === 'win32' ? 45_000 : 20_000;
       const server = await startServer((port) => {
@@ -1120,7 +1679,7 @@ describe('react-pages client (dev)', () => {
         )),
       );
 
-      writeFileSync(REACT_PAGES_LAYOUT, originalLayout);
+      await writeFile(REACT_PAGES_LAYOUT, originalLayout);
       originalLayout = undefined;
       await waitForServer(DEV_BASE, 10_000, { rejectBody: 'late-worker-dep-probe' });
     },
@@ -1129,23 +1688,25 @@ describe('react-pages client (dev)', () => {
 
   afterAll(async () => {
     if (originalLayout !== undefined) {
-      writeFileSync(REACT_PAGES_LAYOUT, originalLayout);
+      await writeFile(REACT_PAGES_LAYOUT, originalLayout);
       originalLayout = undefined;
     }
     if (child) {
       await killChild(child);
     }
-    rmSync(LATE_WORKER_DEPS_ROOT, { recursive: true, force: true });
-    for (const file of Object.keys(OPTIMIZER_PROBE_FILES)) {
-      rmSync(join(REACT_PAGES_ROOT, 'pages', file), { force: true });
-    }
-    rmSync(join(REACT_PAGES_ROOT, 'pages/optimizer-probe'), { recursive: true, force: true });
+    await rm(LATE_WORKER_DEPS_ROOT, { recursive: true, force: true });
+    await Promise.all(
+      Object.keys(OPTIMIZER_PROBE_FILES).map(async (file) => {
+        await rm(join(REACT_PAGES_ROOT, 'pages', file), { force: true });
+      }),
+    );
+    await rm(join(REACT_PAGES_ROOT, 'pages/optimizer-probe'), { recursive: true, force: true });
   });
 
   it('dev: prebundles browser roots without scanning server-only dependencies', async () => {
-    await vi.waitFor(() => {
+    await vi.waitFor(async () => {
       const metadata = JSON.parse(
-        readFileSync(join(REACT_PAGES_ROOT, 'node_modules/.vite/deps/_metadata.json'), 'utf8'),
+        await readFile(join(REACT_PAGES_ROOT, 'node_modules/.vite/deps/_metadata.json'), 'utf8'),
       );
       expect(metadata.optimized).toHaveProperty('@void-repro/browser-only');
       expect(metadata.optimized).toHaveProperty('@void-repro/island-only');
@@ -1222,6 +1783,7 @@ describe('react-pages client (dev)', () => {
   });
 
   registerSharedDevSsrTest({ getBase: () => DEV_BASE, framework: 'React' });
+  registerSharedLiveStatusDevTest({ getBase: () => DEV_BASE, getBrowser: () => browser });
 
   it('dev: head tags, pages protocol, form handling, API coexistence', async () => {
     const rootHtml = await (await fetch(`${DEV_BASE}/`)).text();
@@ -1412,10 +1974,10 @@ describe('react-pages client (dev)', () => {
 
   it('dev: newly added page route renders after the program reload', { retry: 2 }, async () => {
     const newPageFile = join(REACT_PAGES_ROOT, 'pages/hmr-new-route.tsx');
-    rmSync(newPageFile, { force: true });
+    await rm(newPageFile, { force: true });
 
     try {
-      writeFileSync(
+      await writeFile(
         newPageFile,
         `export default function HmrNewRoute() {
   return <h1>HMR New Route</h1>;
@@ -1442,7 +2004,7 @@ describe('react-pages client (dev)', () => {
       expect(lastStatus).toBe(200);
       expect(lastBody).toContain('HMR New Route');
     } finally {
-      rmSync(newPageFile, { force: true });
+      await rm(newPageFile, { force: true });
       await waitForServer(`${DEV_BASE}/hmr-new-route`, 10_000, { expectStatus: 404 });
     }
   });
@@ -1473,8 +2035,8 @@ describe('react-pages client (preview)', { retry: 2 }, () => {
   let serverOutput = () => '';
 
   beforeAll(async () => {
-    execFileSync('vp', ['run', 'build'], { cwd: REACT_PAGES_ROOT, stdio: 'pipe' });
-    assertPagesClientBuild(REACT_PAGES_ROOT);
+    await execFileAsync('vp', ['run', 'build'], { cwd: REACT_PAGES_ROOT, stdio: 'pipe' });
+    await assertPagesClientBuild(REACT_PAGES_ROOT);
 
     const server = await startServer(
       (port) => (child = spawnFixtureServer(REACT_PAGES_ROOT, 'preview', port)),
@@ -1491,6 +2053,8 @@ describe('react-pages client (preview)', { retry: 2 }, () => {
   });
 
   defineClientTests(() => PREVIEW_BASE);
+  describe.concurrent('shared form behavior', () =>
+    registerSharedFormTests({ getBase: () => PREVIEW_BASE, getBrowser: () => browser }));
   defineTransitionAwaitTests(
     () => PREVIEW_BASE,
     () => serverOutput(),

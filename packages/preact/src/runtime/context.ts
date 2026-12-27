@@ -1,5 +1,12 @@
+<<<<<<< void-preact
 import { createContext, type Context } from 'preact';
 import { idleNavigationState, type NavigationState, type VoidRouter } from 'void/pages-client';
+=======
+import { createContext } from 'preact/hooks';
+import type { Context } from 'preact/hooks';
+import { idleNavigationState } from 'void/pages-client';
+import type { NavigationState, NavigationStore, VoidRouter } from 'void/pages-client';
+>>>>>>> new upstream
 
 export const SharedContext: Context<Record<string, unknown> | null> = createContext<Record<
   string,
@@ -19,6 +26,10 @@ export const NavigationContext: Context<NavigationState> =
 // Identifies the router's own value when a server-rendered subtree hydrates during a visit.
 export const RouterNavigationContext: Context<NavigationState | null> =
   createContext<NavigationState | null>(null);
+// Links read the router through this store so a visit re-renders only the Links it changes.
+// Hooks read NavigationContext so they commit with the visit that changes them.
+export const NavigationStoreContext: Context<NavigationStore | null> =
+  createContext<NavigationStore | null>(null);
 
 // Island renderers provide the page's Markdown frontmatter above its layouts.
 // The `@void/md` runtime re-exports this context for `useFrontmatter()`.

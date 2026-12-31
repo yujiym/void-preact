@@ -1,3 +1,4 @@
+<<<<<<< void-preact
 import { Component, Fragment, h, hydrate, render, type ComponentChildren, type ComponentType } from 'preact';
 import {
   useCallback,
@@ -7,36 +8,40 @@ import {
   useMemo,
   useReducer,
   useRef,
+=======
+import React, {
+  Suspense,
+  startTransition,
+  use,
+  useInsertionEffect,
+  useLayoutEffect,
+  useMemo,
+>>>>>>> new upstream
   useState,
 } from 'preact/hooks';
+<<<<<<< void-preact
 import { memo } from 'preact/compat';
+=======
+import type { ComponentType, Dispatch, SetStateAction } from 'preact/hooks';
+import { createRoot, hydrateRoot } from 'react-dom/client';
+>>>>>>> new upstream
 import {
   createRouterFacade,
-  createRouterPageReader,
-  createPageNavigationEngine,
+  createVoidRouter,
+  deferredPropError,
   idleNavigationState,
-  isAbortError,
-  isCallSiteActionError,
-  matchRouterPage,
-  refreshPage,
   pageBoundarySlots,
   showTerminalPageError,
-  toUrlString,
 } from 'void/pages-client';
 import type {
-  BoundaryManifest,
-  ClientRoutingRule,
-  PageNavigationEngine,
-  PageNavigationResource,
-  PageNavigationResult,
   NavigationState,
-  VisitOptions,
+  PagesClientConfig,
+  PageUpdateOptions,
   VoidRouter,
 } from 'void/pages-client';
-import type { CacheForResult, LinkPrefetchValue } from 'void/pages-prefetch';
 import type { PageObject } from 'void/pages-protocol';
-import type { RouteUrlInput } from 'void/routes';
 import { setActionRouter } from './action.ts';
+<<<<<<< void-preact
 import {
   ErrorsContext,
   NavigationContext,
@@ -77,9 +82,45 @@ export type PreactPagesConfig = Readonly<{
   /** Show this fallback for client visits whose destination remains pending at the next paint. */
   navigationFallback?: ComponentType<{ initialPageData: PageObject }>;
 }>;
+=======
+import { ErrorsContext, ParamsContext, RouterContext, SharedContext } from './context.ts';
+import { DEFERRED_SHELL_DIGEST } from './deferred-shell.ts';
+import { PageErrorBoundary } from './PageErrorBoundary.tsx';
+import { RouterNavigationProvider } from './use-navigation.ts';
+
+// oxlint-disable-next-line no-explicit-any -- component props are narrowed by generated route types
+type ReactComponent = ComponentType<any>;
+
+export type ReactPagesConfig = PagesClientConfig<ReactComponent> &
+  Readonly<{
+    /** Show this fallback for client visits whose destination remains pending at the next paint. */
+    navigationFallback?: ComponentType<{ initialPageData: PageObject }> | undefined;
+  }>;
+>>>>>>> new upstream
 
 export type PreactPagesClient = Readonly<{
   router: VoidRouter;
+}>;
+
+/** A page the router asked React to render. */
+type RenderedReactPage = Readonly<{
+  pageData: PageObject;
+  component: ReactComponent;
+  layouts: ReadonlyArray<ReactComponent>;
+  /** Keys the page element; a new key mounts a new instance. */
+  key: string;
+  /** Resets the page's error boundaries on each update. */
+  generation: number;
+  discardPageData(this: void): void;
+  /** The page prefetch it was rendered from, which its router facade reports. */
+  prefetchSignal: AbortSignal | undefined;
+}>;
+
+/** What the app shows: a page, the URL it renders at, and a visit React suspends on. */
+type ReactPagesView = Readonly<{
+  page: RenderedReactPage;
+  url: string;
+  pending: Promise<void> | null;
 }>;
 
 type DeferredResource = Promise<unknown>;
@@ -92,6 +133,7 @@ type DeferredResourceState =
     }
   | { status: 'resolved' | 'rejected' };
 
+<<<<<<< void-preact
 /**
  * Preact has no transitions, so a page is revealed only once its shell settled. `result` is set
  * when it does. Only NavigationFallback reveals earlier, and then the route suspends on `shell`.
@@ -125,14 +167,13 @@ type AppAction =
   | { type: 'fail'; resource: PreactPageResource; location: string }
   | { type: 'abandon'; resource: PreactPageResource; location: string };
 
+=======
+>>>>>>> new upstream
 const deferredState = new WeakMap<object, DeferredResourceState>();
-const viewTransitionWaiters = new Map<number, () => void>();
-const pendingVisitSettlers = new Map<number, VisitSettler>();
-const committedResources = new Set<number>();
 const EMPTY_PARAMS: Record<string, string> = {};
-/** Root router has no page yet; a page-level facade supplies the rendered page's query. */
 const EMPTY_QUERY: Record<string, unknown> = {};
 
+<<<<<<< void-preact
 let terminalResource: PreactPageResource | null = null;
 let activePendingNavigationId: number | null = null;
 // The URL the prerendered HTML was rendered with, while it differs from the browser URL. The
@@ -142,6 +183,8 @@ let scheduleVisit:
   | ((url: string, options?: VisitOptions) => Promise<PreactPageData | undefined>)
   | null = null;
 
+=======
+>>>>>>> new upstream
 // oxlint-disable-next-line quality/no-unknown-returns -- Route-specific deferred payloads travel through the engine without a shared value type.
 function createDeferredResource(): DeferredResource {
   let resolve!: (value: unknown) => void;
@@ -167,13 +210,13 @@ function resolveDeferredResource<T>(ref: T, value: unknown): T {
   return ref;
 }
 
-function rejectDeferredResource<T>(ref: T, error: string): T {
+function rejectDeferredResource<T>(ref: T, error: string, status?: number): T {
   if (typeof ref !== 'object' || ref === null) {
     return ref;
   }
   const state = deferredState.get(ref);
   if (state?.status === 'pending') {
-    state.reject(new Error(error));
+    state.reject(deferredPropError(error, status));
     deferredState.set(ref, { status: 'rejected' });
   }
   return ref;
@@ -187,55 +230,12 @@ function currentUrl(): string {
   return window.location.pathname + window.location.search + window.location.hash;
 }
 
-function normalizeUrl(value: RouteUrlInput): string {
-  const urlString = toUrlString(value);
-  if (urlString.startsWith('#')) {
-    return urlString;
-  }
-  // Relative URLs such as `?page=2` resolve against the current page, as in an anchor.
-  const url = new URL(urlString, window.location.href);
-  return url.origin === window.location.origin ? url.pathname + url.search + url.hash : url.href;
-}
-
-/** Page data holds a decoded path. Compare it with browser URLs in their encoded form. */
-function encodedPageUrl(url: string): string {
-  if (!url) {
-    return url;
-  }
-  const parsed = new URL(url, window.location.origin);
-  return parsed.pathname + parsed.search;
-}
-
-/** Static hosts serve one page at `/a`, `/a/`, `/a.html` and `/a/index.html`. */
-function staticPagePath(pathname: string): string {
-  let path = pathname;
-  if (path.endsWith('/index.html')) {
-    path = path.slice(0, -'index.html'.length);
-  } else if (path.endsWith('.html')) {
-    path = path.slice(0, -'.html'.length);
-  }
-  return path.length > 1 && path.endsWith('/') ? path.slice(0, -1) : path;
-}
-
 /**
- * Static page data serves every query of a path, so its url has no query. Returns the query of
- * fetchUrl when the page data is such data for its path, or null.
+ * The navigation state hooks read. Action transitions can delay React updates made inside
+ * them, including a visit's start and end; keep the latest destination available
+ * synchronously throughout those renders.
  */
-function staticVisitQuery(pageUrl: string, fetchUrl: string): string | null {
-  if (!pageUrl || pageUrl.includes('?')) {
-    return null;
-  }
-  const queryStart = fetchUrl.indexOf('?');
-  const fetchPath = queryStart === -1 ? fetchUrl : fetchUrl.slice(0, queryStart);
-  if (staticPagePath(fetchPath) !== staticPagePath(pageUrl)) {
-    return null;
-  }
-  return queryStart === -1 ? '' : fetchUrl.slice(queryStart);
-}
-
-/**
- * The URL prerendered HTML was rendered with, when it lacks the visitor's query, or null.
- */
+<<<<<<< void-preact
 function prerenderedRouteUrl(pageData: PreactPageData): string | null {
   const pageUrl = encodedPageUrl(pageData.url);
   const query = staticVisitQuery(pageUrl, window.location.pathname + window.location.search);
@@ -329,45 +329,51 @@ function createRouter(engine: PageNavigationEngine<PreactComponent>): VoidRouter
     },
     get params() {
       return {};
+=======
+function createLatestNavigationStore() {
+  let snapshot = idleNavigationState();
+  const listeners = new Set<() => void>();
+  return {
+    getSnapshot: () => snapshot,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+>>>>>>> new upstream
     },
-    get page() {
-      return readPage(this.url);
-    },
-    get _pageQuery() {
-      return EMPTY_QUERY;
-    },
-    visit(url, options = {}) {
-      if (!scheduleVisit) {
-        return Promise.reject(new Error('router.visit() called before router initialized'));
+    set: (navigation: NavigationState) => {
+      snapshot = navigation;
+      for (const listener of listeners) {
+        listener();
       }
-      return scheduleVisit(normalizeUrl(url), options);
-    },
-    refresh(options = {}) {
-      return refreshPage(router, options);
-    },
-    prefetch(url, options = {}) {
-      return engine.prefetch(normalizeUrl(url), options);
-    },
-    flush(url, method = 'GET') {
-      engine.flush(normalizeUrl(url), method);
-    },
-    flushAll() {
-      engine.flushAll();
-    },
-    isPrefetched(href) {
-      return engine.isPrefetched(href);
     },
   };
-  return router;
+}
+
+// A prerendered page hydrates with the URL its HTML was built for. Its hydration commit moves it
+// to the browser URL in a transition, which renders after the page's mount effects run. Until the
+// next route change, the router that page reads reports the browser URL, so those effects see the
+// visitor's query.
+let hydratedRoute: { page: RenderedReactPage; url: string } | null = null;
+
+function renderedRouteUrl(page: RenderedReactPage, url: string): string {
+  return hydratedRoute?.page === page ? hydratedRoute.url : url;
 }
 
 // Memoized so a navigation state update re-renders only the components that read it.
+<<<<<<< void-preact
 const RouteResource = memo(function RouteResource({
   resource,
   onCommit,
+=======
+const RouteView = React.memo(function RouteView({
+  view,
+  getShownPage,
+  onRendered,
+  onHydrated,
+>>>>>>> new upstream
   config,
-  onFailure,
 }: {
+<<<<<<< void-preact
   resource: PreactPageResource;
   onCommit(resource: PreactPageResource, result: PreactNavigationResult): void;
   config: PreactPagesConfig;
@@ -385,38 +391,52 @@ const RouteResource = memo(function RouteResource({
 
   const pageData = result.pageData;
   const pageDataUrl = pageData.url ?? '';
+=======
+  view: ReactPagesView;
+  getShownPage: () => { url: string; query: Record<string, unknown> };
+  onRendered: (view: ReactPagesView) => void;
+  onHydrated: () => void;
+  config: ReactPagesConfig;
+}): React.ReactNode {
+  // A visit still loading at the next paint suspends here, so the navigation fallback shows
+  // while the page on screen stays mounted.
+  if (view.pending) {
+    use(view.pending);
+  }
+  const { page, url } = view;
+  const outerRouter = React.useContext(RouterContext);
+  // Record the commit before a child's layout effect can start another visit.
+  useInsertionEffect(() => {
+    onRendered(view);
+  }, [onRendered, view]);
+  useLayoutEffect(onHydrated, [onHydrated]);
+
+  const { pageData } = page;
+>>>>>>> new upstream
   const routeParams = pageData.params ?? EMPTY_PARAMS;
   const routeQuery = pageData.query ?? EMPTY_QUERY;
   const routeRouter = useMemo(() => {
     if (!outerRouter) {
       throw new Error('pages: Missing router context for the page outlet.');
     }
-    const pageUrl = encodedPageUrl(pageDataUrl);
+    // Each page reads the URL it rendered with, so the page leaving during a transition keeps
+    // its own until the next one commits.
     return createRouterFacade(
       outerRouter,
-      () => {
-        const outerUrl = outerRouter.url;
-        const outerPath = outerUrl.pathname + outerUrl.search;
-        if (outerPath === pageUrl) {
-          return outerPath + outerUrl.hash;
-        }
-        // Keep the query of a visit that loaded static page data. The outer URL keeps the hash
-        // current after a same-page hash visit; during a reveal it still names the old page.
-        const query = staticVisitQuery(pageUrl, resource.fetchUrl);
-        if (query !== null) {
-          return (
-            pageUrl + query + (outerPath === resource.fetchUrl ? outerUrl.hash : resource.hash)
-          );
-        }
-        return pageUrl + resource.hash;
-      },
+      () => renderedRouteUrl(page, url),
       () => routeParams,
       () => routeQuery,
-      () => result?.prefetchSignal,
+      () => page.prefetchSignal,
+      getShownPage,
     );
+<<<<<<< void-preact
   }, [outerRouter, pageDataUrl, resource.fetchUrl, resource.hash, routeParams, routeQuery, result]);
 
   const PageComponent = result.component;
+=======
+  }, [outerRouter, page, url, routeParams, routeQuery, getShownPage]);
+
+>>>>>>> new upstream
   const boundaries = pageBoundarySlots(
     config.boundaryManifest,
     pageData.component,
@@ -432,23 +452,28 @@ const RouteResource = memo(function RouteResource({
             {
               boundary,
               key: boundary.key,
-              generation: resource.id,
+              generation: page.generation,
               dev: config.dev,
-              onFailure: () => {
-                onFailure(resource.fetchUrl);
-                if (resource.resolvedUrl) {
-                  onFailure(resource.resolvedUrl);
-                }
-              },
+              onFailure: page.discardPageData,
             },
             child,
           ),
         element,
       );
+<<<<<<< void-preact
   let element: ComponentChildren = h(PageComponent, pageData.props);
   for (let i = result.layouts.length - 1; i >= 0; i--) {
     const Layout = result.layouts[i];
     element = h(Layout, null, wrap(element, i + 1));
+=======
+  let element: React.ReactNode = React.createElement(page.component, {
+    ...pageData.props,
+    key: page.key,
+  });
+  for (let i = page.layouts.length - 1; i >= 0; i--) {
+    const Layout = page.layouts[i];
+    element = React.createElement(Layout, null, wrap(element, i + 1));
+>>>>>>> new upstream
   }
   element = wrap(element, 0);
 
@@ -467,6 +492,7 @@ const RouteResource = memo(function RouteResource({
   );
 });
 
+<<<<<<< void-preact
 function startViewTransition(
   resource: PreactPageResource,
   reveal: () => void,
@@ -815,6 +841,15 @@ function App({
     ),
   );
 }
+=======
+/** How the router reaches React state, registered once the app has mounted. */
+type ReactPagesBridge = {
+  setView: Dispatch<SetStateAction<ReactPagesView>>;
+  setNavigation: Dispatch<SetStateAction<NavigationState>>;
+  /** Starts a transition that `useNavigation()` reports as loading. */
+  startRevealTransition: (reveal: () => void) => void;
+};
+>>>>>>> new upstream
 
 /**
  * Preact has no root `onUncaughtError`. This boundary receives what no page boundary handled
@@ -834,6 +869,7 @@ class UncaughtErrorBoundary extends Component<
   }
 }
 
+<<<<<<< void-preact
 export async function startPreactPages(config: PreactPagesConfig): Promise<PreactPagesClient> {
   terminalResource = null;
   viewTransitionWaiters.clear();
@@ -843,43 +879,150 @@ export async function startPreactPages(config: PreactPagesConfig): Promise<Preac
   prerenderedUrl = null;
 
   const engine = await createPageNavigationEngine({
+=======
+export async function startPreactPages(config: ReactPagesConfig): Promise<ReactPagesClient> {
+  const { navigationFallback, ...routerConfig } = config;
+  let bridge: ReactPagesBridge | null = null;
+  // Router updates before the app mounts change the view it starts with.
+  let initialView: ReactPagesView | null = null;
+  let initialNavigation = idleNavigationState();
+  const latestNavigation = createLatestNavigationStore();
+  let pageGeneration = 0;
+  // The page whose render the router waits for before committing its visit.
+  let pendingRender: {
+    page: RenderedReactPage;
+    url: string;
+    resolve(this: void, rendered: boolean): void;
+    reject(error: unknown): void;
+  } | null = null;
+  // The ready promise of a visit whose fallback is showing.
+  let shownPending: Promise<void> | null = null;
+
+  const updateView = (change: (view: ReactPagesView) => ReactPagesView, transition = false) => {
+    if (!bridge) {
+      if (initialView) {
+        initialView = change(initialView);
+      }
+      return;
+    }
+    const { setView, startRevealTransition } = bridge;
+    if (transition) {
+      startRevealTransition(() => setView(change));
+    } else {
+      setView(change);
+    }
+  };
+
+  const {
+    router,
+    initialPageData,
+    initialComponent,
+    initialLayouts,
+    initialPageKey,
+    initialRouteUrl,
+    start,
+    commitInitialRender,
+    failNavigation,
+  } = await createVoidRouter<ReactComponent>({
+    ...routerConfig,
+>>>>>>> new upstream
     adapter: {
       createDeferred: createDeferredResource,
       resolveDeferred: resolveDeferredResource,
       rejectDeferred: rejectDeferredResource,
       isLoading: isDeferredResourceLoading,
+      applyUpdate(pageData, component, layouts, options: PageUpdateOptions) {
+        // A newer page replaces one whose transition has not committed; React may never render it.
+        pendingRender?.resolve(false);
+        const page: RenderedReactPage = {
+          pageData,
+          component,
+          layouts,
+          key: options.pageKey,
+          generation: ++pageGeneration,
+          discardPageData: options.discardPageData,
+          prefetchSignal: options.prefetchSignal,
+        };
+        // Over a fallback the page replaces it at once; otherwise the current page stays until
+        // the next one is ready.
+        const transition = shownPending === null;
+        shownPending = null;
+        return new Promise<boolean>((resolve, reject) => {
+          pendingRender = { page, url: options.url, resolve, reject };
+          // A newer visit replaces this one while the page on screen stays, even one that renders
+          // nothing (an action answered with errors). Put that page back, so the pending
+          // transition never reveals this one: the view queue now ends with it.
+          options.superseded.addEventListener(
+            'abort',
+            () => {
+              if (pendingRender?.page !== page) {
+                return;
+              }
+              pendingRender = null;
+              shownPending = null;
+              updateView(() => ({ ...viewOnScreen, pending: null }));
+              resolve(false);
+            },
+            { once: true },
+          );
+          updateView(() => ({ page, url: options.url, pending: null }), transition);
+        });
+      },
+      ...(navigationFallback && {
+        showPending(ready: Promise<void>) {
+          shownPending = ready;
+          updateView((view) => ({ ...view, pending: ready }));
+          void ready.then(() => {
+            if (shownPending === ready) {
+              shownPending = null;
+            }
+            updateView((view) => (view.pending === ready ? { ...view, pending: null } : view));
+          });
+        },
+      }),
     },
-    components: config.components,
-    layoutTree: config.layoutTree,
-    routeMeta: config.routeMeta,
-    matchRoute: config.matchRoute,
-    prefetchContext: config.prefetchContext,
-    routingRules: config.routingRules,
-    staticPageData: config.staticPageData,
-    staticPageDataFastPath: config.staticPageDataFastPath,
-    viewTransitions: config.viewTransitions,
-    prefetchHoverDelay: config.prefetchHoverDelay,
-    prefetchDefaultCacheFor: config.prefetchDefaultCacheFor,
-    prefetchDefaultStrategy: config.prefetchDefaultStrategy,
-    cacheVisitedPageData: config.cacheVisitedPageData,
-    scrollRestoration: config.scrollRestoration,
-    boundaryManifest: config.boundaryManifest,
-    dev: config.dev,
-    hotPageModule: config.hotPageModule,
+    onRouteChange(url) {
+      hydratedRoute = committingHydration ? { page: initialPage, url } : null;
+      // React can replay this update over a suspended transition to another page.
+      const { page } = viewOnScreen;
+      viewOnScreen = { ...viewOnScreen, url };
+      updateView((view) => (view.page !== page || view.url === url ? view : { ...view, url }));
+    },
+    onNavigationChange(navigation) {
+      if (navigation.state !== 'idle') {
+        latestNavigation.set(navigation);
+      }
+      if (bridge) {
+        bridge.setNavigation(navigation);
+      } else {
+        initialNavigation = navigation;
+      }
+    },
   }).catch((error: unknown) => {
-    if (config.boundaryManifest && Object.keys(config.boundaryManifest.plans).length) {
-      showTerminalPageError(undefined, { error, dev: config.dev });
-    }
+    showTerminalPageError(undefined, { error, dev: config.dev });
     throw error;
   });
-  const router = createRouter(engine);
   setActionRouter(router);
+
+  const initialPage: RenderedReactPage = {
+    pageData: initialPageData,
+    component: initialComponent,
+    layouts: initialLayouts,
+    key: initialPageKey,
+    generation: 0,
+    discardPageData() {},
+    prefetchSignal: undefined,
+  };
+  initialView = { page: initialPage, url: initialRouteUrl, pending: null };
+  // The view React last committed, at the URL the router last reported for it.
+  let viewOnScreen = initialView;
 
   const appEl = document.getElementById('app');
   if (!appEl) {
     throw new Error('pages: Missing #app element for Void Preact pages hydration.');
   }
 
+<<<<<<< void-preact
   const isSsr = appEl.getAttribute('data-void-ssr') !== 'false';
   if (isSsr) {
     prerenderedUrl = prerenderedRouteUrl(engine.initialPageData);
@@ -934,6 +1077,134 @@ export async function startPreactPages(config: PreactPagesConfig): Promise<Preac
   } else {
     hydrate(appRoot, appEl);
   }
+=======
+  let initialRenderCommitted = false;
+  let committingHydration = false;
+  const getShownPage = () => ({
+    url: renderedRouteUrl(viewOnScreen.page, viewOnScreen.url),
+    query: viewOnScreen.page.pageData.query ?? EMPTY_QUERY,
+  });
+  const onRendered = (view: ReactPagesView) => {
+    viewOnScreen = view;
+    const { page } = view;
+    if (pendingRender?.page === page) {
+      const { resolve } = pendingRender;
+      pendingRender = null;
+      resolve(true);
+    }
+  };
+  const onHydrated = () => {
+    if (viewOnScreen.page === initialPage && !initialRenderCommitted) {
+      initialRenderCommitted = true;
+      appEl.setAttribute('data-hydrated', 'true');
+      // A transition waits for Suspense boundaries that are still dehydrated, where an urgent
+      // update would replace their server HTML with the fallback. Those boundaries hydrate
+      // with the browser URL, so one that renders the query falls back to a client render.
+      committingHydration = true;
+      startTransition(commitInitialRender);
+      committingHydration = false;
+    }
+  };
+
+  const NavigationFallback = navigationFallback;
+
+  function App(): React.ReactNode {
+    const [view, setView] = useState(
+      () => initialView ?? { page: initialPage, url: initialRouteUrl, pending: null },
+    );
+    const [navigation, setNavigation] = useState(initialNavigation);
+    const [isTransitionPending, startRevealTransition] = useTransition();
+    const lastNavigation = useSyncExternalStore(
+      latestNavigation.subscribe,
+      latestNavigation.getSnapshot,
+      latestNavigation.getSnapshot,
+    );
+
+    useInsertionEffect(() => {
+      bridge = { setView, setNavigation, startRevealTransition };
+      return () => {
+        bridge = null;
+      };
+    }, [startRevealTransition]);
+
+    const navigationValue = useMemo<NavigationState>(() => {
+      if (navigation.state !== 'idle' || !isTransitionPending) {
+        return navigation;
+      }
+      return { ...lastNavigation, state: 'loading' };
+    }, [isTransitionPending, lastNavigation, navigation]);
+
+    const routerValue = useMemo(
+      () =>
+        createRouterFacade(
+          router,
+          () => renderedRouteUrl(view.page, view.url),
+          undefined,
+          undefined,
+          undefined,
+          getShownPage,
+        ),
+      [view.page, view.url],
+    );
+
+    return React.createElement(
+      RouterContext.Provider,
+      { value: routerValue },
+      React.createElement(
+        RouterNavigationProvider,
+        { value: navigationValue },
+        React.createElement(
+          Suspense,
+          {
+            fallback:
+              NavigationFallback && navigation.state !== 'idle'
+                ? React.createElement(NavigationFallback, { initialPageData })
+                : null,
+          },
+          React.createElement(RouteView, { view, getShownPage, onRendered, onHydrated, config }),
+        ),
+      ),
+    );
+  }
+
+  const isSsr = appEl.getAttribute('data-void-ssr') !== 'false';
+  const appRoot = React.createElement(App);
+  startTransition(() => {
+    // Without these, a render failure no boundary catches leaves the page blank, with or
+    // without _error files.
+    const rootOptions = {
+      onRecoverableError,
+      // Void's boundaries report what they catch through reportError(). React would
+      // log it a second time.
+      onCaughtError: (error: unknown, info: { errorBoundary?: unknown }) => {
+        if (!(info.errorBoundary instanceof PageErrorBoundary)) {
+          console.error(error);
+        }
+      },
+      onUncaughtError: (error: unknown) => {
+        failNavigation(error);
+        const failed = pendingRender;
+        pendingRender = null;
+        let url = currentUrl();
+        if (failed) {
+          // The router drops the visit's page data and rejects the visit.
+          failed.reject(error);
+          url = failed.url;
+        } else if (viewOnScreen.page !== initialPage) {
+          viewOnScreen.page.discardPageData();
+          url = viewOnScreen.url;
+        }
+        showTerminalPageError(url, { error, dev: config.dev });
+      },
+    };
+    if (!isSsr) {
+      createRoot(appEl, rootOptions).render(appRoot);
+    } else {
+      hydrateRoot(appEl, appRoot, rootOptions);
+    }
+  });
+  start();
+>>>>>>> new upstream
 
   return { router };
 }

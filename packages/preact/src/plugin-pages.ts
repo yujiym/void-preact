@@ -6,15 +6,8 @@ import {
   createPagesPlugin,
   generateComponentManifest,
   resolveEffectiveLayoutChain,
-  resolvePrefetchConfig,
 } from 'void/pages';
-import type {
-  ClientRoutingRule,
-  PageScanResult,
-  PagesPluginOptions,
-  PrefetchConfig,
-  StaticPageDataBuildOptions,
-} from 'void/pages';
+import type { PageScanResult, PagesPluginOptions } from 'void/pages';
 import { findIslandImports, resolveSpecifier } from 'void/pages-islands-plugin';
 
 export type { PrefetchConfig } from 'void/pages';
@@ -51,17 +44,10 @@ export function pagesPlugin(pagesDir: string, options?: PagesPluginOptions): Plu
     generateRenderer(scan) {
       return generateRendererModule(scan, pagesDir);
     },
-    generateClient(scan, staticPageData, routingRules, prefetchContext) {
-      return generateClientEntry(
-        scan,
-        pagesDir,
-        options?.viewTransitions,
-        options?.prefetch,
-        staticPageData,
-        options?.scrollRestoration,
-        routingRules,
-        prefetchContext,
-      );
+    client: {
+      runtime: 'void-preact/pages-client',
+      start: 'startPreactPages',
+      options,
     },
     async config({ isDev, scan }) {
       // In dev mode, exclude this package from dep optimization so the virtual
@@ -208,49 +194,24 @@ import { renderPreactPage } from "void-preact/pages-server";
 
 ${generateComponentManifest(scan, pagesDir)}
 
+<<<<<<< void-preact
 export async function renderPage(pageObj, assetTags, requestUrl) {
   return renderPreactPage({ pageObj, assetTags, components, layoutTree, requestUrl });
+=======
+${preambleFunction(isDev)}
+
+	export async function renderPage(pageObj, assetTags, requestUrl, request) {
+	  return renderPreactPage({
+	    pageObj,
+	    assetTags,
+	    components,
+	    layoutTree,
+	    requestUrl,
+	    request: request.raw,
+	    preambleScript: preamble(assetTags.nonce),${chunkSizeOption}
+	  });
+>>>>>>> new upstream
 }
 renderPage.preamble = () => "";
 `;
-}
-
-function generateClientEntry(
-  scan: PageScanResult,
-  pagesDir: string,
-  viewTransitions?: boolean,
-  prefetch?: PrefetchConfig,
-  staticPageData?: StaticPageDataBuildOptions,
-  scrollRestoration?: boolean,
-  routingRules: Array<ClientRoutingRule> = [],
-  prefetchContext = 'undefined',
-): string {
-  const { defaultStrategy, hoverDelay, cacheFor } = resolvePrefetchConfig(prefetch);
-  return `
-	import { startPreactPages } from "void-preact/pages-client";
-	import { latestHotPageModule } from "void/pages-client";
-	import { parseCacheFor } from "void/pages-prefetch";
-	
-	${generateComponentManifest(scan, pagesDir)}
-
-	const { router } = await startPreactPages({
-	  components,
-	  layoutTree,
-	  routeMeta,
-  boundaryManifest,
-  dev: import.meta.env.DEV,
-  hotPageModule: import.meta.env.DEV ? latestHotPageModule : undefined,
-	  matchRoute,
-	  prefetchContext: ${prefetchContext},
-	  routingRules: ${JSON.stringify(routingRules)},
-	  staticPageData: ${!!staticPageData?.enabled},
-	  staticPageDataFastPath: ${!!staticPageData?.fastPath},
-	  viewTransitions: ${!!viewTransitions},
-	  scrollRestoration: ${scrollRestoration !== false},
-	  prefetchHoverDelay: ${hoverDelay},
-	  prefetchDefaultCacheFor: parseCacheFor(${JSON.stringify(cacheFor)}),
-	  prefetchDefaultStrategy: ${JSON.stringify(defaultStrategy)},
-	});
-	export { router };
-	`;
 }
